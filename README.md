@@ -362,11 +362,11 @@ The install log is `~/.dockmd/setup.log`. Always keep `--workdir` under your hom
 directory: folders such as `/tmp` are invisible to the compute nodes, and the tool warns
 you if you try.
 
-## Caveats
+## Keep in mind
 
 - Vina scores are screening-grade; validate by redocking a known ligand.
 - MM/GBSA and MM/PBSA give **relative** rankings, not absolute affinities, and need
-  production runs much longer than the 0.1 ns example to mean anything.
+  production runs much longer than the example given here (keep at least a 100 ns simulation).
 - Blind docking covers the whole protein; a targeted site is more accurate.
 - The receptor is rigid during docking.
 - Ligand protonation is not adjusted for pH.
