@@ -172,8 +172,12 @@ def stage_dock(workdir: Path, state: dict) -> dict:
         dockmod.print_table(best_rows[:15])
     else:
         dockmod.print_table(all_rows)
+    dockmod.print_contacts(best_rows[:5])
+    detail = workdir / "docking" / "interactions_detail.csv"
+    dockmod.write_detail_summary(results, detail)
     util.say(f"\nSaved per-pose table: {summary}")
     util.say(f"Saved ranked hit list: {ranking}")
+    util.say(f"Saved contact details (rank-1 poses): {detail}")
     if complexes:
         util.say(f"Saved top-{len(complexes)} protein-ligand complexes: "
                  f"{workdir / 'docking' / 'top_complexes'}")

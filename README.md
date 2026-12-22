@@ -256,6 +256,7 @@ It remembers what is done and skips it. Check on jobs with `qstat -u $USER`.
 docking/summary.csv                         all ligands, top-3 poses, energies + contacts
 docking/ranking.csv                         best pose per ligand, best first
 docking/top_complexes/<lig>_complex.pdb     top-5 receptor+ligand complexes (view/MD-ready)
+docking/interactions_detail.csv             one row per contact: type, residue, atoms, distance
 docking/<lig>/top_poses/pose{1,2,3}.pdbqt + .sdf
 md/<lig>/prod/md.xtc                        production trajectory
 md/<lig>/analysis/rmsd.csv rmsf.csv gyrate.csv hbonds.csv nonbonded.csv
@@ -274,9 +275,14 @@ stronger predicted binding); `intermolecular` and `protein_ligand_nonbonded` (kc
 come from a Vina score-only breakdown; `torsional` (kcal/mol) is the ligand flexibility
 penalty. The next columns are **counts** of each non-bonded contact the pose makes with
 the protein — `h_bonds`, `hydrophobic`, `pi_pi`, `pi_cation`, `salt_bridge` — detected
-geometrically (PLIP-like cutoffs), and `interacting_residues` lists them as
-`chain:residue` (e.g. `A:ASP25`). These are reported for every pose before any MD, so you
-can judge *how* a compound binds, not just how strongly.
+geometrically (PLIP-like cutoffs). Each type also has a `..._residues` column naming
+the residues involved as `chain:residue(protein atom-ligand atom distance)`, for example
+`A:ASP25(OD2-O45 2.9A)`; `interacting_residues` is the combined list of residues.
+Hydrophobic contacts are counted once per residue (closest carbon pair). The console
+prints these residue lists for the best poses, and `docking/interactions_detail.csv`
+(plus `docking/<lig>/interactions.csv` for all kept poses) has one row per contact.
+These are reported for every pose before any MD, so you can judge *how* and *with
+which residues* a compound binds, not just how strongly.
 
 ## Virtual screening (many compounds)
 

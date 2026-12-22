@@ -134,6 +134,7 @@ def dock_ligand(name: str, receptor_pdbqt: Path, ligand_pdbqt: Path,
     rows = []
     posedir = outdir / "top_poses"
     posedir.mkdir(exist_ok=True)
+    detail: list[dict] = []
     for rank, pose in enumerate(poses[:top_n], start=1):
         pose_file = posedir / f"pose{rank}.pdbqt"
         pose_file.write_text(pose["text"])
@@ -141,7 +142,9 @@ def dock_ligand(name: str, receptor_pdbqt: Path, ligand_pdbqt: Path,
         pdbqt_to_sdf(pose_file, sdf)
         breakdown = score_only(receptor_pdbqt, pose_file, center, size)
         contacts = (ixn.analyze(receptor_pdb, sdf)
-                    if receptor_pdb is not None else dict(ixn.EMPTY))
+                    if receptor_pdb is not None else dict(ixn.EMPTY, contacts=[]))
+        for c in contacts["contacts"]:
+            detail.append({"ligand": name, "rank": rank, **c})
         rows.append({
             "ligand": name,
             "rank": rank,
@@ -154,11 +157,17 @@ def dock_ligand(name: str, receptor_pdbqt: Path, ligand_pdbqt: Path,
             "pi_pi": contacts["pi_pi"],
             "pi_cation": contacts["pi_cation"],
             "salt_bridge": contacts["salt_bridge"],
+            "h_bond_residues": contacts["h_bond_residues"],
+            "hydrophobic_residues": contacts["hydrophobic_residues"],
+            "pi_pi_residues": contacts["pi_pi_residues"],
+            "pi_cation_residues": contacts["pi_cation_residues"],
+            "salt_bridge_residues": contacts["salt_bridge_residues"],
             "interacting_residues": contacts["interacting_residues"],
             "pose_pdbqt": str(pose_file),
             "pose_sdf": str(sdf),
         })
     _write_table(outdir / "poses_table.csv", rows)
+    _write_detail(outdir / "interactions.csv", detail)
     util.say(f"  {name}: {len(poses)} poses; kept top {len(rows)}")
     return {"name": name, "table": str(outdir / "poses_table.csv"), "rows": rows,
             "center": [float(c) for c in center], "size": [float(s) for s in size]}
@@ -168,6 +177,8 @@ def _write_table(path: Path, rows: list[dict]) -> None:
     cols = ["ligand", "rank", "affinity_kcal_mol", "intermolecular_kcal_mol",
             "protein_ligand_nonbonded_kcal_mol", "torsional_kcal_mol",
             "h_bonds", "hydrophobic", "pi_pi", "pi_cation", "salt_bridge",
+            "h_bond_residues", "hydrophobic_residues", "pi_pi_residues",
+            "pi_cation_residues", "salt_bridge_residues",
             "interacting_residues", "pose_pdbqt", "pose_sdf"]
     with path.open("w") as fh:
         fh.write(",".join(cols) + "\n")
@@ -206,6 +217,49 @@ def _num(v) -> str:
 
 def _cnt(v) -> str:
     return str(v) if isinstance(v, int) else "-"
+
+
+DETAIL_COLS = ["ligand", "rank", "type", "residue", "protein_atom",
+               "ligand_atom", "distance_A"]
+
+
+def _write_detail(path: Path, detail: list[dict]) -> None:
+    """One line per individual contact (residue, atoms, distance)."""
+    with path.open("w") as fh:
+        fh.write(",".join(DETAIL_COLS) + "\n")
+        for d in detail:
+            fh.write(",".join([
+                str(d["ligand"]), str(d["rank"]), d["type"], d["residue"],
+                d["protein_atom"], d["ligand_atom"], f"{d['distance']:.2f}"]) + "\n")
+
+
+def write_detail_summary(results: list[dict], path: Path) -> None:
+    """Combine every ligand's rank-1 contacts into one file."""
+    lines = []
+    for res in results:
+        per_lig = Path(res["table"]).parent / "interactions.csv"
+        if not per_lig.exists():
+            continue
+        for ln in per_lig.read_text().splitlines()[1:]:
+            parts = ln.split(",")
+            if len(parts) > 1 and parts[1] == "1":
+                lines.append(ln)
+    path.write_text(",".join(DETAIL_COLS) + "\n" + "\n".join(lines) + ("\n" if lines else ""))
+
+
+def print_contacts(rows: list[dict]) -> None:
+    """For each (best) pose, list which residues make which kind of contact."""
+    util.say("\nContacts of the best pose (residue, protein atom - ligand atom, distance):")
+    for r in rows:
+        util.say(f"  {r['ligand']}")
+        shown = False
+        for key, label in ixn.TYPES:
+            text = r.get(f"{key}_residues")
+            if text:
+                shown = True
+                util.say(f"    {label:<12}{text.replace(';', '  ')}")
+        if not shown:
+            util.say("    (no contacts detected)")
 
 
 def _ligand_pdb_block(pose_sdf: Path) -> str | None:
