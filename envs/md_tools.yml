@@ -1,0 +1,21 @@
+name: md_tools
+# Mirrors the known-good stack used for the ABCG2/ABCB1 MM/GBSA runs
+# (python 3.10, AmberTools 23, numpy 1.26). gmx_MMPBSA itself is installed by
+# setup.sh with `pip install --no-deps` because its PyPI metadata pins old
+# versions (mpi4py==4.0.1, pandas==1.5.3, ...) that would force source builds.
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - ambertools=23
+  - acpype
+  - parmed
+  - numpy=1.26
+  - scipy
+  - pandas
+  - matplotlib
+  - seaborn
+  - tqdm
+  - mdanalysis
+  - mpi4py
+  - pip

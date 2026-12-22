@@ -1,0 +1,17 @@
+name: gpcr_docking
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - rdkit
+  - openbabel
+  - pdbfixer
+  - openmm
+  - numpy
+  - pandas
+  - scipy
+  - matplotlib
+  - pip
+  - pip:
+      - meeko==0.8.0
+      - gemmi==0.7.5
