@@ -32,8 +32,14 @@ then follow the [worked example](#worked-example-try-this-first) with the files 
 
 > **No git?** On the GitHub page click **Code → Download ZIP**, copy the ZIP to the
 > cluster, then run `unzip dockmd-main.zip` and `bash dockmd-main/install.sh`.
-> Everything else is identical. If you were sent a `dockmd-1.0.tar.gz` instead, use
-> `tar xzf dockmd-1.0.tar.gz` and `bash dockmd/install.sh`.
+> Everything else is identical. If you have the single file `dockmd-1.0.tar.gz`
+> instead, unpack it in your home using the commands below, then continue with step 3:
+>
+> ```bash
+> cd ~
+> tar xzf dockmd-1.0.tar.gz
+> bash dockmd/install.sh
+> ```
 
 Everything installs in **your own home directory** (about 6 GB). You never touch
 anyone else's folder, and nothing is installed system-wide.
