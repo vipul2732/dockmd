@@ -13,8 +13,7 @@ else's folder.
 
 **1. Log in** to the HPC login node (the same place you normally submit jobs).
 
-**2. Get the tool** (a single file, `dockmd-1.0.tar.gz`, from whoever shared it
-with you) and unpack it in your home:
+**2. Get the tool** (a single file, `dockmd-1.0.tar.gz`) and unpack it in your home using command below:
 
 ```bash
 cd ~
