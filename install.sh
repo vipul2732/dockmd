@@ -1,8 +1,10 @@
 #!/bin/bash
-# dockmd installer. Run it as YOURSELF on the JIIT HPC login node.
+# dockmd installer. Run it as YOURSELF on the HPC login node.
 #
-#   tar xzf dockmd-1.0.tar.gz
-#   bash dockmd/install.sh
+#   git clone https://github.com/vipul2732/dockmd.git ~/dockmd
+#   bash ~/dockmd/install.sh
+#
+# (or: tar xzf dockmd-1.0.tar.gz && bash dockmd/install.sh)
 #
 # What it does (everything stays in your own home directory):
 #   1. copies the tool to ~/dockmd

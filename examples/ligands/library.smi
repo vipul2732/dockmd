@@ -1,0 +1,6 @@
+# One molecule per line:  SMILES  name        (lines starting with # are ignored)
+CC(C)(C)NC(=O)[C@@H]1CN(Cc2cccnc2)CCN1C[C@@H](O)C[C@@H](Cc1ccccc1)C(=O)N[C@H]1[C@H](O)Cc2ccccc21 indinavir
+CC(=O)Nc1ccc(O)cc1 paracetamol
+CC(=O)Oc1ccccc1C(=O)O aspirin
+Cn1cnc2c1c(=O)n(C)c(=O)n2C caffeine
+CC(C)Cc1ccc(cc1)C(C)C(=O)O ibuprofen

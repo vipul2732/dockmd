@@ -1,83 +1,250 @@
-# dockmd — interactive docking + MD + analysis (JIIT HPC)
+# dockmd — interactive docking + MD + analysis for PBS HPC clusters
 
 One interactive tool that takes a **protein** and one or more **ligands** and walks
-through the whole study: docking (AutoDock Vina) → MD (GROMACS, GPU) → analysis
-(CSV) → publication figures (300 dpi). It asks you a question at each step.
+through the whole study, asking you a question at each step:
+
+**docking** (AutoDock Vina) → **MD** (GROMACS, GPU) → **analysis** (CSV tables) →
+**publication figures** (300 dpi)
+
+Analyses: RMSD, RMSF, radius of gyration, SASA, H-bonds, PCA, protein–ligand
+non-bonded energy over time, MM/GBSA and MM/PBSA.
+
+Developed and tested on the JIIT HPC (PBS Pro, GROMACS GPU modules). Other PBS
+clusters: see [Using another cluster](#using-another-cluster).
 
 ---
 
-## New user quick start (first time on the JIIT HPC)
+## Quick start (copy and paste)
 
-Everything below happens in **your own home directory**. You never touch anyone
-else's folder.
-
-**1. Log in** to the HPC login node (the same place you normally submit jobs).
-
-**2. Get the tool** (a single file, `dockmd-1.0.tar.gz`, from whoever shared it
-with you) and unpack it in your home:
+Log in to your cluster's login node, then run these four commands one at a time:
 
 ```bash
-cd ~
-tar xzf dockmd-1.0.tar.gz
+git clone https://github.com/vipul2732/dockmd.git ~/dockmd     # 1. get the tool
+bash ~/dockmd/install.sh                                         # 2. install (once, 10-20 min)
+source ~/.bashrc                                                 # 3. activate the new command
+dockmd --workdir ~/my_study/run1                                 # 4. start a study
 ```
 
-**3. Install** (one command, one time, ~10–20 min; needs ~6 GB of free home space):
+Step 4 is interactive: the tool asks questions and you type short answers. New to
+the terminal? Read [If you are new to the command line](#if-you-are-new-to-the-command-line),
+then follow the [worked example](#worked-example-try-this-first) with the files in
+`examples/`.
+
+> **No git?** On the GitHub page click **Code → Download ZIP**, copy the ZIP to the
+> cluster, then run `unzip dockmd-main.zip` and `bash dockmd-main/install.sh`.
+> Everything else is identical. If you were sent a `dockmd-1.0.tar.gz` instead, use
+> `tar xzf dockmd-1.0.tar.gz` and `bash dockmd/install.sh`.
+
+Everything installs in **your own home directory** (about 6 GB). You never touch
+anyone else's folder, and nothing is installed system-wide.
+
+---
+
+## If you are new to the command line
+
+You do not need to be a programmer. You need about ten commands.
+
+**What is the terminal?** The text window you get after logging in to the cluster
+(with PuTTY, MobaXterm, or `ssh` from a Mac/Linux terminal). You type a command, press
+**Enter**, and the cluster runs it.
+
+**How to read the grey command boxes in this guide**
+- Type or paste each line exactly, then press Enter. Do not type the `#` or anything
+  after it: that is a comment for you.
+- `~` means *your home folder* (for example `/home/yourname`).
+- Press **Tab** while typing a file name and the terminal completes it for you.
+- Press **Ctrl + C** to stop a running command. It is safe: the tool can resume.
+
+**The commands you will use**
+
+| You want to... | Type | Example |
+|---|---|---|
+| see where you are | `pwd` | `pwd` |
+| list files in the current folder | `ls` | `ls ~/my_study` |
+| make a folder | `mkdir -p NAME` | `mkdir -p ~/my_study/ligands` |
+| go into a folder | `cd NAME` | `cd ~/my_study` |
+| look at a small text file | `cat NAME` | `cat ~/my_study/ligands/library.smi` |
+| edit or create a text file | `nano NAME` (save: Ctrl+O, Enter; exit: Ctrl+X) | `nano ~/my_study/ligands/library.smi` |
+| see your cluster jobs | `qstat -u $USER` | `qstat -u $USER` |
+| stop one of your jobs | `qdel JOBID` | `qdel 12345` |
+
+**Getting your files onto the cluster.** Use a drag-and-drop program (MobaXterm's
+side panel, WinSCP, or FileZilla), or from your own computer's terminal:
 
 ```bash
-bash dockmd/install.sh
-source ~/.bashrc          # lets your shell find the new `dockmd` command
+scp protein.pdb  yourname@CLUSTER_ADDRESS:~/my_study/        # copy a file up
+scp -r ligands   yourname@CLUSTER_ADDRESS:~/my_study/        # copy a whole folder up
+scp -r yourname@CLUSTER_ADDRESS:~/my_study/run1/md  .        # copy results down
 ```
 
-This copies the tool to `~/dockmd`, links the cluster's Vina, builds two conda
-environments in `~/.conda/envs`, checks GROMACS and PBS, and creates the `dockmd`
-command. Nothing is installed outside your home.
+**When the tool asks a question**, the answer you will usually want is shown in
+`[square brackets]`. Press **Enter** to accept it. `[Y/n]` means "yes unless you type n".
 
-**4. Put your inputs in your own folder**, e.g.
+---
+
+## Preparing your inputs
+
+Put everything for one study in its own folder, for example:
 
 ```
-~/my_study/protein.pdb
-~/my_study/ligands/      (one or many: .sdf  .mol2  .pdb  .smi)
+~/my_study/
+    protein.pdb
+    ligands/
+        library.smi
 ```
 
-**5. Run it from anywhere:**
+**Protein.** Download from [rcsb.org](https://www.rcsb.org) (search the PDB ID, then
+**Download Files → PDB Format**). The tool removes **everything that is not protein**
+(water, bound ligands, and also ions and cofactors such as zinc or heme), adds
+hydrogens at pH 7.4, and keeps the original residue numbers. It does **not** build
+missing loops. If your protein needs a metal or cofactor to stay folded, this tool is
+not suitable as is. For MD the protein should be a **soluble** protein (see
+[Membrane proteins](#membrane-proteins)).
+
+**Ligands.** Any of these works (one compound or thousands):
+
+| Input | Molecules |
+|-------|-----------|
+| `.smi` / `.smiles` text file | **one per line**: `SMILES name` (lines starting with `#` ignored) |
+| `.sdf` / `.mol` | **one or many**: every molecule in the file is docked |
+| `.mol2`, `.pdb` | one molecule |
+| a folder | every ligand file inside it |
+| several paths separated by commas | all of them |
+
+The easiest way to get a ligand is [PubChem](https://pubchem.ncbi.nlm.nih.gov): search
+the compound and copy its **Isomeric SMILES**, or download the **3D SDF**. A SMILES file
+looks like this (`examples/ligands/library.smi`):
+
+```
+# SMILES, then a name. One molecule per line.
+CC(=O)Nc1ccc(O)cc1 paracetamol
+CC(=O)Oc1ccccc1C(=O)O aspirin
+```
+
+3D coordinates are generated automatically if the file has none. The ligand is used at
+the charge state you supply; the tool does **not** adjust protonation for pH.
+
+**Binding-site residues (if you know them).** Residue numbers come from your paper, the
+crystal structure, or a viewer: in PyMOL or ChimeraX, click a residue and its name and
+number are shown (for example `ASP25`, chain `A`). If you do not know the site, choose
+**blind docking** and the tool searches the whole protein.
+
+---
+
+## Worked example (try this first)
+
+This uses HIV-1 protease (PDB 1HSG) and five small molecules, one of which, indinavir, is
+a real inhibitor. The expected result: indinavir scores around **−10 kcal/mol** and the
+other four around −5 to −6.5.
+
+**1. Copy the example files** into your own study folder:
+
+```bash
+mkdir -p ~/my_study
+cp -r ~/dockmd/examples/ligands ~/my_study/ligands
+cp ~/dockmd/examples/protein_1HSG.pdb ~/my_study/protein.pdb
+```
+
+**2. Start the tool:**
 
 ```bash
 dockmd --workdir ~/my_study/run1
 ```
 
-Answer the prompts. Stop any time with Ctrl-C; run the same command again to resume.
+**3. Answer the questions.** Below is the conversation. Lines starting with `>>>` show
+what you type (`Enter` means just press Enter). The tool's own lines are shortened.
 
-> You can also skip step 3's `source` and call it directly: `~/dockmd/run.sh --workdir ...`.
-> If you run the tool without installing, it installs the requirements itself on first run.
+```text
+Path to the protein structure (PDB): >>> ~/my_study/protein.pdb
+Path to ligand file(s), library, or folder: >>> ~/my_study/ligands/library.smi
+  5 ligand(s): indinavir, paracetamol, aspirin, caffeine, ibuprofen
+
+Choose how to define the search box:
+  1) blind docking (whole protein)
+  2) binding-site coordinates (center x y z)
+  3) binding-site residues (chain + residue numbers, e.g. A:25, B:84)
+Enter 1, 2, or 3 [1]: >>> 3
+binding-site residues: >>> A:25            (the catalytic Asp25 on chain A)
+  using 1 residue(s): A:ASP25
+
+exhaustiveness [16]: >>> Enter             (search effort; higher = slower, more thorough)
+  ... docking runs (about 3 minutes for 5 compounds) ...
+
+ligand           rank   affinity   intermol  P-L nonbond  torsional
+indinavir           1     -10.36     -18.24       -18.24       7.88
+ibuprofen           1      -6.45      -8.15        -8.15       1.70
+...
+Saved ranked hit list: ~/my_study/run1/docking/ranking.csv
+
+Run MD simulation now? [Y/n]: >>> y        (type n to stop after docking)
+Production length (ns) [100.0]: >>> 0.1    (a very short test; real studies use 50-100)
+Temperature (K) [310.0]: >>> Enter
+5 docked ligands, ranked by best affinity (kcal/mol):
+    1. indinavir      -10.4
+    2. ibuprofen       -6.5 ...
+Simulate which? 'all', a number N (top N), or comma-separated names [top 3]: >>> top 1
+  submitted 22272.jiit-master              (the MD job is now on the GPU queue)
+Wait for MD jobs to finish? [Y/n]: >>> y
+
+Run MD analysis (RMSD, RMSF, Rg, SASA, H-bonds, PCA, non-bonded, MM/GBSA)? [Y/n]: >>> y
+Include MM/GBSA (and MM/PBSA)? [Y/n]: >>> y
+Wait for analysis jobs to finish? [Y/n]: >>> y
+Create publication-ready figures (300 dpi)? [Y/n]: >>> y
+```
+
+**Timing seen on the JIIT HPC** for this 0.1 ns example: docking about 3 minutes, MD about
+40 minutes (most of it is setup and equilibration), analysis about 2 minutes. On a shared
+GPU node, production MD ran at roughly 30 ns/day for this ~43,000-atom system, so a
+100 ns run takes about three days.
+
+**4. Look at the results** (all inside `~/my_study/run1/`):
+
+```bash
+cat ~/my_study/run1/docking/ranking.csv              # your ranked hit list
+ls  ~/my_study/run1/md/indinavir/analysis/            # all analysis CSV tables
+ls  ~/my_study/run1/md/indinavir/analysis/figures/    # the 300 dpi PNG figures
+```
+
+Copy the `figures` folder to your computer with `scp -r` (see above) or your
+drag-and-drop program.
+
+**Stopping and resuming.** You can press **Ctrl + C** at any time, and you can log out
+while a job is queued or running (the jobs belong to the cluster, not to your terminal).
+To carry on, run the **same command** again:
+
+```bash
+dockmd --workdir ~/my_study/run1
+```
+
+It remembers what is done and skips it. Check on jobs with `qstat -u $USER`.
 
 ---
 
 ## What it asks you, in order
 
-1. **Requirements** — checks Vina, the conda envs, GROMACS and PBS; offers to install
+1. **Requirements** — checks Vina, the conda environments, GROMACS and PBS; installs
    anything missing.
-2. **Protein path** and **ligand path(s)** — see "Ligand input" below. It prepares
-   the receptor and every ligand for docking.
-3. **Binding site** — blind docking (whole protein), site coordinates, or residues.
-   For residues, enter chain and number together, e.g. `A:25, B:25, A:27-30`
-   (ranges allowed; a bare number like `84` means that residue on every chain).
-   The box is centered on those residues; the tool lists the residues it found
-   and warns about any that do not exist.
-4. **Docking** — saves the **top 3 poses** per ligand, prints a table of binding
-   energy and protein–ligand non-bonded energy, and writes `docking/ranking.csv`,
-   the best pose per compound sorted best-first (your hit list).
-5. **MD?** — if yes: production length (ns) and temperature. With more than one
-   compound it shows the ranking and asks which to simulate: `all`, a number
-   (top N by affinity), or specific names. It then finds the GROMACS GPU module,
-   parameterizes the ligand, builds, equilibrates and runs MD on the GPU queue.
-6. **Analysis?** — RMSD, RMSF, H-bonds, radius of gyration, SASA, PCA, non-bonded energy over
-   the trajectory, MM/GBSA (+MM/PBSA). Every result is a CSV.
+2. **Protein and ligand paths** — prepares the receptor and every ligand for docking.
+3. **Binding site** — blind docking, site coordinates, or residues. For residues enter
+   chain and number together: `A:25, B:25, A:27-30` (ranges allowed; a bare number like
+   `84` means that residue on every chain). The tool lists the residues it found and
+   warns about any that do not exist.
+4. **Docking** — keeps the **top 3 poses** per ligand, prints a table of binding energy
+   and protein–ligand non-bonded energy, and writes `docking/ranking.csv` (best pose per
+   compound, best first).
+5. **MD?** — production length and temperature. With more than one compound it shows
+   the ranking and asks which to simulate: `all`, a number (top N), or names. It then
+   finds a GROMACS GPU module, parameterizes the ligand, builds the system, equilibrates
+   and runs MD on the GPU queue.
+6. **Analysis?** — RMSD, RMSF, radius of gyration, SASA, H-bonds, PCA, non-bonded energy
+   over the trajectory, MM/GBSA (+MM/PBSA). Every result is a CSV.
 7. **Figures?** — 300 dpi PNGs.
 
 ## What you get (inside `--workdir`)
 
 ```
 docking/summary.csv                         all ligands, top-3 poses, energies
+docking/ranking.csv                         best pose per ligand, best first
 docking/<lig>/top_poses/pose{1,2,3}.pdbqt + .sdf
 md/<lig>/prod/md.xtc                        production trajectory
 md/<lig>/analysis/rmsd.csv rmsf.csv gyrate.csv hbonds.csv nonbonded.csv
@@ -91,34 +258,18 @@ md/<lig>/analysis/mmgbsa/energy_per_frame.csv         raw gmx_MMPBSA output (sta
 md/<lig>/analysis/figures/*.png             300 dpi
 ```
 
-Pose table columns (kcal/mol): `affinity` (Vina score), `intermolecular` and
-`protein_ligand_nonbonded` (Vina score-only breakdown), `torsional`.
+**Docking table columns** (kcal/mol): `affinity` is the Vina score (more negative =
+stronger predicted binding); `intermolecular` and `protein_ligand_nonbonded` come from
+a Vina score-only breakdown; `torsional` is the ligand flexibility penalty.
 
----
+## Virtual screening (many compounds)
 
-## Ligand input (one compound or a whole library)
-
-At the ligand prompt you can give a single file, a folder, or comma-separated paths.
-Each input is flattened into one docking job per molecule:
-
-| Input | Molecules |
-|-------|-----------|
-| `.sdf` / `.mol` | **one or many** — every molecule in the file is docked |
-| `.smi` / `.smiles` | **one line per molecule**, format `SMILES [name]`; blank and `#` lines ignored |
-| `.mol2`, `.pdb` | one molecule |
-| a folder | every ligand file inside it |
-
-- **A few compounds:** list the files, a folder, or a small `.smi`.
-- **Virtual screening:** hand it one multi-molecule `.sdf` or a `.smi` with one line
-  per compound. Each line's second column is the compound name (falls back to
-  `<file>_<line>`); duplicate names get a numeric suffix. For screens (>25 compounds)
-  it confirms before docking and defaults Vina exhaustiveness to 8 instead of 16.
-- Compounds that fail 3D generation are skipped with a warning; the run continues.
-- After docking, use `docking/ranking.csv` to pick hits, then at the MD step choose
-  `top N` to carry only the best N forward into simulation.
-
-3D coordinates are generated when missing (RDKit ETKDG). The ligand is used at its
-supplied protonation/charge state — the tool does not re-protonate it for pH.
+Give the tool one multi-molecule `.sdf`, or a `.smi` with one line per compound. Each
+line's second column becomes the compound name (otherwise `<file>_<line>`); duplicate
+names get a numeric suffix. For screens (more than 25 compounds) it asks you to confirm
+and defaults Vina exhaustiveness to 8 instead of 16. Compounds that fail 3D generation
+are skipped with a warning. After docking, open `docking/ranking.csv`, then at the MD
+step answer `top N` to carry only the best N compounds into simulation.
 
 ---
 
@@ -126,20 +277,21 @@ supplied protonation/charge state — the tool does not re-protonate it for pH.
 
 | Item | Source |
 |---|---|
-| AutoDock Vina 1.2.5 | **already installed system-wide** (`/usr/local/bin/vina`); setup links it to `~/bin/vina` (downloads only if absent) |
-| GROMACS (CPU and GPU) | **already installed**; loaded with `module load gromacs/gpu/...` inside jobs |
-| `gpcr_docking` conda env | installed by setup into `~/.conda/envs` (RDKit, Meeko, PDBFixer, OpenMM) |
-| `md_tools` conda env | installed by setup into `~/.conda/envs` (AmberTools, acpype, MDAnalysis, gmx_MMPBSA) |
+| AutoDock Vina 1.2.5 | linked from the system copy if present (`/usr/local/bin/vina`); downloaded to `~/bin` otherwise |
+| GROMACS (GPU) | **must already exist** as a module (`module load gromacs/gpu/...`) |
+| `gpcr_docking` conda env | installed into `~/.conda/envs` (RDKit, Meeko, PDBFixer, OpenMM) |
+| `md_tools` conda env | installed into `~/.conda/envs` (AmberTools, acpype, MDAnalysis, gmx_MMPBSA) |
 
-Requirements for the first install: internet on the login node (verified), ~6 GB
-free in your home, and the ability to submit to the `gpu` and `workq` PBS queues.
+The installer downloads a small package manager (micromamba) from GitHub, falling back
+to the conda-forge channel if GitHub is unreachable. You need internet on the login
+node, about 6 GB of free home space, and permission to submit to a GPU queue and a CPU
+queue.
 
 ## Cluster limits to know about
 
-The `gpu` queue allows each user up to **12 CPUs, 64 GB, and 5 running jobs** in total.
-The tool requests 4 CPUs / 32 GB / 1 GPU per MD job (the configuration already used
-for your other GROMACS jobs), so up to three MD jobs per user can run at once. To use different queue names, set
-`DOCKMD_GPU_QUEUE` / `DOCKMD_CPU_QUEUE` before running.
+On the JIIT HPC the `gpu` queue allows each user 12 CPUs, 64 GB and 5 running jobs in
+total. The tool requests 4 CPUs / 32 GB / 1 GPU per MD job, so up to three MD jobs per
+user can run at once. Jobs wait in the queue when the GPU node is busy.
 
 ## Force field (MD)
 
@@ -148,27 +300,51 @@ for your other GROMACS jobs), so up to three MD jobs per user can run at once. T
   H-bonds, v-rescale thermostat, C-rescale barostat (isotropic), default 310 K, 2 fs.
 - Trajectory frames: about 1000 per run (never denser than 1 ps).
 
-This is a self-contained setup for **soluble** proteins.
-
 ## Membrane proteins
 
 Docking works for any protein. The automatic MD build targets **soluble** proteins: a
-membrane protein (for example ABCG2/ABCB1) needs a bilayer built around a correctly
-oriented structure, which is not safe to automate blindly. Build the membrane system
-first (OPM-oriented PDB + CHARMM-GUI, or the `ABCG2/md/build_abcb1_membrane.py`
-route) and use this tool for docking, or run MD on your own system.
+membrane protein (for example an ABC transporter) needs a bilayer built around a
+correctly oriented structure, which is not safe to automate blindly. Build the membrane
+system first (an OPM-oriented PDB plus CHARMM-GUI, for example), and use this tool for
+docking, or run MD on your own system.
+
+## Using another cluster
+
+The defaults match the JIIT HPC. On another PBS cluster set these before running:
+
+```bash
+export DOCKMD_GROMACS_MODULE="gromacs/2023.2-gpu"   # your GPU GROMACS module name
+export DOCKMD_GPU_QUEUE="gpu"                        # your GPU queue
+export DOCKMD_CPU_QUEUE="batch"                      # your CPU queue
+```
+
+Slurm is not supported yet: the job scripts use PBS (`qsub`, `qstat`).
 
 ## Troubleshooting
 
-- `./setup.sh --check` re-verifies everything without installing.
-- Setup log: `~/.dockmd/setup.log`. A broken env can be rebuilt by deleting
-  `~/.conda/envs/<name>` and re-running `setup.sh`.
-- `[FAIL] queue 'gpu' not visible`: ask the HPC admin for GPU queue access.
-- Job output files: `<workdir>/md/<lig>/md.out` and `analysis.out`.
+| Problem | What to do |
+|---|---|
+| `dockmd: command not found` | run `source ~/.bashrc`, or log out and in again |
+| Install stopped half-way | run `bash ~/dockmd/install.sh` again; it resumes |
+| `[FAIL] queue 'gpu' not visible` | ask the cluster admin for GPU queue access |
+| MD job waits a long time | normal on a busy cluster; check `qstat -u $USER` |
+| A step failed | read `~/my_study/run1/md/<ligand>/md.out` (MD) or `analysis.out` (analysis) |
+| Want to re-check the install | `bash ~/dockmd/setup.sh --check` |
+| A conda environment is broken | delete it (`rm -rf ~/.conda/envs/NAME`) and run `bash ~/dockmd/setup.sh` |
+
+The install log is `~/.dockmd/setup.log`. Always keep `--workdir` under your home
+directory: folders such as `/tmp` are invisible to the compute nodes, and the tool warns
+you if you try.
 
 ## Caveats
 
 - Vina scores are screening-grade; validate by redocking a known ligand.
-- MM/GBSA / MM/PBSA give **relative** rankings, not absolute affinities.
-- Blind docking uses a box covering the whole protein; a targeted site is more accurate.
+- MM/GBSA and MM/PBSA give **relative** rankings, not absolute affinities, and need
+  production runs much longer than the 0.1 ns example to mean anything.
+- Blind docking covers the whole protein; a targeted site is more accurate.
 - The receptor is rigid during docking.
+- Ligand protonation is not adjusted for pH.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
