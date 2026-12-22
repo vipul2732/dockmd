@@ -1,9 +1,12 @@
 """Run AutoDock Vina, keep the top 3 poses, and tabulate their energies.
 
-For each pose we report the Vina affinity (from the output REMARK) and the
-score-only breakdown: intermolecular (protein-ligand non-bonded) energy and the
-torsional term. The top-3 poses are written as separate PDBQT files and exported
-to SDF for later MD.
+For each pose we report the Vina affinity (from the output REMARK), the
+score-only breakdown (intermolecular protein-ligand non-bonded energy and the
+torsional term), and a geometric interaction fingerprint (hydrogen bonds,
+hydrophobic contacts, pi-pi, pi-cation, salt bridges) so the kind of contacts
+is visible before any MD. The top-3 poses are written as separate PDBQT files
+and exported to SDF for later MD; the top compounds by affinity are also saved
+as ready-to-view protein-ligand complex PDBs.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import re
 from pathlib import Path
 
 from . import box as boxmod
+from . import interactions as ixn
 from . import util
 
 ENV_BIN = util.HOME / ".conda" / "envs" / "gpcr_docking" / "bin"
@@ -111,7 +115,8 @@ def fit_box_to_ligand(size, ligand_sdf: Path | None):
 
 def dock_ligand(name: str, receptor_pdbqt: Path, ligand_pdbqt: Path,
                 center, size, outdir: Path, top_n: int = 3,
-                exhaustiveness: int = 16, ligand_sdf: Path | None = None) -> dict:
+                exhaustiveness: int = 16, ligand_sdf: Path | None = None,
+                receptor_pdb: Path | None = None) -> dict:
     outdir.mkdir(parents=True, exist_ok=True)
     size, grown_to = fit_box_to_ligand(size, ligand_sdf)
     if grown_to:
@@ -135,6 +140,8 @@ def dock_ligand(name: str, receptor_pdbqt: Path, ligand_pdbqt: Path,
         sdf = posedir / f"pose{rank}.sdf"
         pdbqt_to_sdf(pose_file, sdf)
         breakdown = score_only(receptor_pdbqt, pose_file, center, size)
+        contacts = (ixn.analyze(receptor_pdb, sdf)
+                    if receptor_pdb is not None else dict(ixn.EMPTY))
         rows.append({
             "ligand": name,
             "rank": rank,
@@ -142,6 +149,12 @@ def dock_ligand(name: str, receptor_pdbqt: Path, ligand_pdbqt: Path,
             "intermolecular_kcal_mol": breakdown["intermolecular_kcal"],
             "protein_ligand_nonbonded_kcal_mol": breakdown["ligand_receptor_kcal"],
             "torsional_kcal_mol": breakdown["torsional_kcal"],
+            "h_bonds": contacts["h_bonds"],
+            "hydrophobic": contacts["hydrophobic"],
+            "pi_pi": contacts["pi_pi"],
+            "pi_cation": contacts["pi_cation"],
+            "salt_bridge": contacts["salt_bridge"],
+            "interacting_residues": contacts["interacting_residues"],
             "pose_pdbqt": str(pose_file),
             "pose_sdf": str(sdf),
         })
@@ -154,7 +167,8 @@ def dock_ligand(name: str, receptor_pdbqt: Path, ligand_pdbqt: Path,
 def _write_table(path: Path, rows: list[dict]) -> None:
     cols = ["ligand", "rank", "affinity_kcal_mol", "intermolecular_kcal_mol",
             "protein_ligand_nonbonded_kcal_mol", "torsional_kcal_mol",
-            "pose_pdbqt", "pose_sdf"]
+            "h_bonds", "hydrophobic", "pi_pi", "pi_cation", "salt_bridge",
+            "interacting_residues", "pose_pdbqt", "pose_sdf"]
     with path.open("w") as fh:
         fh.write(",".join(cols) + "\n")
         for r in rows:
@@ -170,19 +184,66 @@ def _fmt(v) -> str:
 
 
 def print_table(rows: list[dict]) -> None:
-    hdr = f"{'ligand':<16}{'rank':>5}{'affinity':>11}{'intermol':>11}{'P-L nonbond':>13}{'torsional':>11}"
+    hdr = (f"{'ligand':<16}{'rank':>5}{'affinity':>11}{'P-L nonbond':>13}"
+           f"{'Hbond':>7}{'hphob':>7}{'pi-pi':>7}{'pi-cat':>7}{'salt':>7}")
     util.say(hdr)
     util.say("-" * len(hdr))
     for r in rows:
         util.say(
             f"{r['ligand']:<16}{r['rank']:>5}"
             f"{_num(r['affinity_kcal_mol']):>11}"
-            f"{_num(r['intermolecular_kcal_mol']):>11}"
             f"{_num(r['protein_ligand_nonbonded_kcal_mol']):>13}"
-            f"{_num(r['torsional_kcal_mol']):>11}"
+            f"{_cnt(r.get('h_bonds')):>7}{_cnt(r.get('hydrophobic')):>7}"
+            f"{_cnt(r.get('pi_pi')):>7}{_cnt(r.get('pi_cation')):>7}"
+            f"{_cnt(r.get('salt_bridge')):>7}"
         )
-    util.say("(energies in kcal/mol)")
+    util.say("(affinity/non-bonded in kcal/mol; other columns are contact counts)")
 
 
 def _num(v) -> str:
     return f"{v:.2f}" if isinstance(v, (int, float)) else "-"
+
+
+def _cnt(v) -> str:
+    return str(v) if isinstance(v, int) else "-"
+
+
+def _ligand_pdb_block(pose_sdf: Path) -> str | None:
+    """Render a docked pose as PDB HETATM lines (resname LIG, chain L)."""
+    try:
+        from rdkit import Chem
+        supplier = Chem.SDMolSupplier(str(pose_sdf), removeHs=False)
+        mol = supplier[0] if len(supplier) else None
+        if mol is None:
+            return None
+        block = Chem.MolToPDBBlock(mol)
+    except Exception:
+        return None
+    out = []
+    for line in block.splitlines():
+        if line.startswith(("ATOM", "HETATM")):
+            line = "HETATM" + line[6:]
+            line = line[:17] + "LIG" + line[20:21] + "L" + line[22:]
+            out.append(line)
+    return "\n".join(out) + "\n" if out else None
+
+
+def save_top_complexes(receptor_pdb: Path, best_rows: list[dict],
+                       outdir: Path, top_n: int = 5) -> list[str]:
+    """Write receptor+ligand complex PDBs for the top-N compounds by affinity."""
+    outdir.mkdir(parents=True, exist_ok=True)
+    rec_lines = [ln for ln in Path(receptor_pdb).read_text().splitlines()
+                 if ln.startswith(("ATOM", "HETATM", "TER"))]
+    rec_text = "\n".join(rec_lines) + "\nTER\n"
+    written = []
+    for row in best_rows[:top_n]:
+        lig_block = _ligand_pdb_block(Path(row["pose_sdf"]))
+        if lig_block is None:
+            util.warn(f"  could not render complex for {row['ligand']}")
+            continue
+        out = outdir / f"{row['ligand']}_complex.pdb"
+        out.write_text(rec_text + lig_block + "END\n")
+        written.append(str(out))
+    if written:
+        util.say(f"  saved {len(written)} protein-ligand complex(es) to {outdir}")
+    return written

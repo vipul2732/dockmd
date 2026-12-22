@@ -142,6 +142,7 @@ def stage_dock(workdir: Path, state: dict) -> dict:
     center = state["box"]["center"]
     size = state["box"]["size"]
     rec_pdbqt = Path(state["receptor"]["receptor_pdbqt"])
+    rec_pdb = Path(state["receptor"]["receptor_H"])
     n_lig = len(state["ligands"])
     # a large screen with exhaustiveness 16 is slow; default lower, still ask
     default_exh = "8" if n_lig > 25 else "16"
@@ -153,7 +154,7 @@ def stage_dock(workdir: Path, state: dict) -> dict:
             lig["name"], rec_pdbqt, Path(lig["ligand_pdbqt"]),
             center, size, workdir / "docking" / lig["name"],
             top_n=3, exhaustiveness=exhaust,
-            ligand_sdf=Path(lig["ligand_sdf"]))
+            ligand_sdf=Path(lig["ligand_sdf"]), receptor_pdb=rec_pdb)
         results.append(res)
         all_rows.extend(res["rows"])
     # combined summary (all kept poses) + ranked hit list (best pose per ligand)
@@ -163,6 +164,8 @@ def stage_dock(workdir: Path, state: dict) -> dict:
     best_rows.sort(key=lambda row: float(row["affinity_kcal_mol"]))
     ranking = workdir / "docking" / "ranking.csv"
     dockmod._write_table(ranking, best_rows)
+    complexes = dockmod.save_top_complexes(
+        rec_pdb, best_rows, workdir / "docking" / "top_complexes", top_n=5)
     util.head("Docking results")
     if n_lig > 15:
         util.say("Top 15 compounds by best affinity (kcal/mol):")
@@ -171,8 +174,11 @@ def stage_dock(workdir: Path, state: dict) -> dict:
         dockmod.print_table(all_rows)
     util.say(f"\nSaved per-pose table: {summary}")
     util.say(f"Saved ranked hit list: {ranking}")
+    if complexes:
+        util.say(f"Saved top-{len(complexes)} protein-ligand complexes: "
+                 f"{workdir / 'docking' / 'top_complexes'}")
     state["docking"] = {"summary": str(summary), "ranking": str(ranking),
-                        "results": results}
+                        "results": results, "top_complexes": complexes}
     return state
 
 

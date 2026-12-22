@@ -3,7 +3,8 @@
 One interactive tool that takes a **protein** and one or more **ligands** and walks
 through the whole study, asking you a question at each step:
 
-**docking** (AutoDock Vina) → **MD** (GROMACS, GPU) → **analysis** (CSV tables) →
+**docking** (AutoDock Vina, with a per-pose contact fingerprint and saved top-5
+complexes) → **MD** (GROMACS, GPU) → **analysis** (CSV tables) →
 **publication figures** (300 dpi)
 
 Analyses: RMSD, RMSF, radius of gyration, SASA, H-bonds, PCA, protein–ligand
@@ -176,11 +177,12 @@ binding-site residues: >>> A:25            (the catalytic Asp25 on chain A)
 exhaustiveness [16]: >>> Enter             (search effort; higher = slower, more thorough)
   ... docking runs (about 3 minutes for 5 compounds) ...
 
-ligand           rank   affinity   intermol  P-L nonbond  torsional
-indinavir           1     -10.36     -18.24       -18.24       7.88
-ibuprofen           1      -6.45      -8.15        -8.15       1.70
+ligand           rank   affinity  P-L nonbond  Hbond  hphob  pi-pi  pi-cat  salt
+indinavir           1     -10.36       -18.24      2     14      0      4     0
+ibuprofen           1      -6.45        -8.15      1      9      0      0     0
 ...
 Saved ranked hit list: ~/my_study/run1/docking/ranking.csv
+Saved top-5 protein-ligand complexes: ~/my_study/run1/docking/top_complexes
 
 Run MD simulation now? [Y/n]: >>> y        (type n to stop after docking)
 Production length (ns) [100.0]: >>> 0.1    (a very short test; real studies use 50-100)
@@ -235,9 +237,11 @@ It remembers what is done and skips it. Check on jobs with `qstat -u $USER`.
    chain and number together: `A:25, B:25, A:27-30` (ranges allowed; a bare number like
    `84` means that residue on every chain). The tool lists the residues it found and
    warns about any that do not exist.
-4. **Docking** — keeps the **top 3 poses** per ligand, prints a table of binding energy
-   and protein–ligand non-bonded energy, and writes `docking/ranking.csv` (best pose per
-   compound, best first).
+4. **Docking** — keeps the **top 3 poses** per ligand; prints a table of binding energy,
+   protein–ligand non-bonded energy and a count of each contact type (hydrogen bonds,
+   hydrophobic, pi–pi, pi–cation, salt bridges); writes `docking/ranking.csv` (best pose
+   per compound, best first); and saves the **top 5 compounds** as ready-to-view
+   protein–ligand complex PDBs in `docking/top_complexes/`.
 5. **MD?** — production length and temperature. With more than one compound it shows
    the ranking and asks which to simulate: `all`, a number (top N), or names. It then
    finds a GROMACS GPU module, parameterizes the ligand, builds the system, equilibrates
@@ -249,8 +253,9 @@ It remembers what is done and skips it. Check on jobs with `qstat -u $USER`.
 ## What you get (inside `--workdir`)
 
 ```
-docking/summary.csv                         all ligands, top-3 poses, energies
+docking/summary.csv                         all ligands, top-3 poses, energies + contacts
 docking/ranking.csv                         best pose per ligand, best first
+docking/top_complexes/<lig>_complex.pdb     top-5 receptor+ligand complexes (view/MD-ready)
 docking/<lig>/top_poses/pose{1,2,3}.pdbqt + .sdf
 md/<lig>/prod/md.xtc                        production trajectory
 md/<lig>/analysis/rmsd.csv rmsf.csv gyrate.csv hbonds.csv nonbonded.csv
@@ -264,9 +269,14 @@ md/<lig>/analysis/mmgbsa/energy_per_frame.csv         raw gmx_MMPBSA output (sta
 md/<lig>/analysis/figures/*.png             300 dpi
 ```
 
-**Docking table columns** (kcal/mol): `affinity` is the Vina score (more negative =
-stronger predicted binding); `intermolecular` and `protein_ligand_nonbonded` come from
-a Vina score-only breakdown; `torsional` is the ligand flexibility penalty.
+**Docking table columns**: `affinity` (kcal/mol) is the Vina score (more negative =
+stronger predicted binding); `intermolecular` and `protein_ligand_nonbonded` (kcal/mol)
+come from a Vina score-only breakdown; `torsional` (kcal/mol) is the ligand flexibility
+penalty. The next columns are **counts** of each non-bonded contact the pose makes with
+the protein — `h_bonds`, `hydrophobic`, `pi_pi`, `pi_cation`, `salt_bridge` — detected
+geometrically (PLIP-like cutoffs), and `interacting_residues` lists them as
+`chain:residue` (e.g. `A:ASP25`). These are reported for every pose before any MD, so you
+can judge *how* a compound binds, not just how strongly.
 
 ## Virtual screening (many compounds)
 
