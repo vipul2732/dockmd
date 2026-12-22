@@ -13,6 +13,7 @@ GPU job so the login node stays idle.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from . import util
@@ -298,6 +299,12 @@ echo "MD FINISHED {sysdir.name}"
 def build(sysdir: Path, receptor_pdb: Path, pose_sdf: Path, formal_charge: int,
           temperature: float, prod_ns: float, gmx: dict) -> Path:
     sysdir.mkdir(parents=True, exist_ok=True)
+    # keep the docked pose beside the system so the analysis job can perceive the
+    # ligand chemistry (donors/acceptors/aromatic rings) for contact analysis
+    try:
+        shutil.copyfile(pose_sdf, sysdir / "ligand_pose.sdf")
+    except OSError:
+        pass
     write_mdps(sysdir, temperature, prod_ns)
     write_assemble(sysdir)
     md_env_py = str(MD_ENV_BIN / "python")

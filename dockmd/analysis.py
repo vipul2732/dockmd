@@ -2,7 +2,9 @@
 
 Outputs are CSV files under <system>/analysis. GROMACS tools handle PBC/fit,
 H-bonds, and the non-bonded rerun; MDAnalysis handles RMSD/RMSF/Rg/PCA; gmx_MMPBSA
-handles MM/GBSA (and MM/PBSA) on 30 evenly spaced frames.
+handles MM/GBSA (and MM/PBSA) on 30 evenly spaced frames. A typed protein-ligand
+contact analysis (H-bond, hydrophobic, pi-pi, pi-cation, salt bridge) runs over
+the trajectory and reports each contact's residue and occupancy.
 """
 
 from __future__ import annotations
@@ -13,6 +15,8 @@ from . import util
 from .environ import CPU_QUEUE, GPU_QUEUE
 
 MD_ENV_BIN = util.HOME / ".conda" / "envs" / "md_tools" / "bin"
+# gpcr_docking has RDKit; used only to perceive the ligand chemistry once
+GP_ENV_BIN = util.HOME / ".conda" / "envs" / "gpcr_docking" / "bin"
 
 
 METRICS_PY = r'''
@@ -148,6 +152,253 @@ print("wrote", an / "sasa.csv", len(df), "frames")
 '''
 
 
+LIGROLES_PY = r'''
+"""Perceive the ligand chemistry once (RDKit) -> analysis/ligand_roles.json.
+
+The atom indices are 0-based in the SDF order, which equals the order of the
+ligand atoms in the MD topology (acpype preserves input order), so the contact
+script can map them straight onto the trajectory.
+"""
+import sys, json
+from pathlib import Path
+from rdkit import Chem
+
+sysdir = Path(sys.argv[1])
+out = sysdir / "analysis"; out.mkdir(exist_ok=True)
+roles = {"n_atoms": 0, "elements": [], "donors": [], "acceptors": [],
+         "hphob": [], "rings": [], "cations": [], "anions": []}
+mol = None
+try:
+    supplier = Chem.SDMolSupplier(str(sysdir / "ligand_pose.sdf"), removeHs=False)
+    mol = supplier[0] if len(supplier) else None
+except Exception as e:
+    print("ligand perception failed:", e)
+if mol is not None:
+    roles["n_atoms"] = mol.GetNumAtoms()
+    roles["elements"] = [a.GetSymbol().upper() for a in mol.GetAtoms()]
+    for atom in mol.GetAtoms():
+        i = atom.GetIdx(); sym = atom.GetSymbol()
+        hs = [n.GetIdx() for n in atom.GetNeighbors() if n.GetSymbol() == "H"]
+        if sym in ("N", "O"):
+            if hs:
+                roles["donors"].append([i, hs])
+            if sym == "O" or (sym == "N" and not hs) or atom.GetIsAromatic():
+                roles["acceptors"].append(i)
+        if sym == "C":
+            polar = any(n.GetSymbol() in ("N", "O") for n in atom.GetNeighbors())
+            if not polar:
+                roles["hphob"].append(i)
+        q = atom.GetFormalCharge()
+        if q > 0:
+            roles["cations"].append(i)
+        elif q < 0:
+            roles["anions"].append(i)
+    for ring in mol.GetRingInfo().AtomRings():
+        if all(mol.GetAtomWithIdx(a).GetIsAromatic() for a in ring):
+            roles["rings"].append(list(ring))
+(out / "ligand_roles.json").write_text(json.dumps(roles))
+print("ligand roles:", {k: (len(v) if isinstance(v, list) else v)
+                         for k, v in roles.items()})
+'''
+
+
+CONTACTS_PY = r'''
+"""Typed protein-ligand contacts along the trajectory (MDAnalysis).
+
+Reuses the geometric criteria from the docking fingerprint (H-bond, hydrophobic,
+pi-pi, pi-cation, salt bridge) but applies them to every sampled MD frame, then
+reports how often each residue contact is present (occupancy).
+
+Outputs:
+  analysis/contacts_per_frame.csv   per-frame count of each interaction type
+  analysis/contacts_occupancy.csv   residue, atoms, % frames present, mean distance
+"""
+import sys, json
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import MDAnalysis as mda
+
+HB, HP, PP, PC, SB = 3.5, 4.0, 5.5, 6.0, 4.0
+AROMATIC_RING = {
+    "PHE": ["CG","CD1","CD2","CE1","CE2","CZ"],
+    "TYR": ["CG","CD1","CD2","CE1","CE2","CZ"],
+    "HIS": ["CG","ND1","CD2","CE1","NE2"], "HID": ["CG","ND1","CD2","CE1","NE2"],
+    "HIE": ["CG","ND1","CD2","CE1","NE2"], "HIP": ["CG","ND1","CD2","CE1","NE2"],
+    "TRP": ["CD2","CE2","CE3","CZ2","CZ3","CH2"],
+}
+CATION_ATOMS = {"LYS": ["NZ"], "ARG": ["NE","NH1","NH2"], "HIP": ["ND1","NE2"]}
+ANION_ATOMS = {"ASP": ["OD1","OD2"], "GLU": ["OE1","OE2"]}
+
+sysdir = Path(sys.argv[1]); out = sysdir / "analysis"
+rfile = out / "ligand_roles.json"
+if not rfile.exists():
+    raise SystemExit("no ligand_roles.json; contact analysis skipped")
+roles = json.loads(rfile.read_text())
+
+u = mda.Universe(str(sysdir / "prod" / "md.tpr"), str(out / "complex_fit.xtc"))
+LIG_SEL = "not protein and not resname SOL HOH WAT NA CL"
+lig = u.select_atoms(LIG_SEL)
+prot = u.select_atoms("protein")
+if len(lig) == 0 or len(prot) == 0:
+    raise SystemExit("protein or ligand not found in trajectory")
+if roles["n_atoms"] and len(lig) != roles["n_atoms"]:
+    print("warning: ligand atom count mismatch (%d traj vs %d sdf); "
+          "contact analysis skipped" % (len(lig), roles["n_atoms"]))
+    raise SystemExit(0)
+
+def elem_of(mass):
+    if mass < 1.5: return "H"
+    if 11 < mass < 13.5: return "C"
+    if 13.5 < mass < 15.5: return "N"
+    if 15.5 < mass < 17.5: return "O"
+    if 31 < mass < 33.5: return "S"
+    return "?"
+
+# the roles indices assume the MD ligand order matches the SDF order (acpype
+# preserves it); verify element-by-element and skip if anything disagrees
+if roles.get("elements"):
+    traj_el = [elem_of(a.mass) for a in lig]
+    mism = sum(1 for e1, e2 in zip(traj_el, roles["elements"])
+               if e1 != "?" and e1 != e2)
+    if mism:
+        print("warning: ligand atom order mismatch (%d atoms differ); "
+              "contact analysis skipped" % mism)
+        raise SystemExit(0)
+
+lig_ix = lig.indices  # local -> global atom index
+def L(i): return int(lig_ix[i])
+lig_donors = [(L(h), [L(x) for x in hs]) for h, hs in roles["donors"]]
+lig_acceptors = [L(i) for i in roles["acceptors"]]
+lig_hphob = [L(i) for i in roles["hphob"]]
+lig_rings = [[L(i) for i in r] for r in roles["rings"]]
+lig_cat = [L(i) for i in roles["cations"]]
+lig_ani = [L(i) for i in roles["anions"]]
+lig_lab = {}
+for k, a in enumerate(lig):
+    lig_lab[int(a.index)] = elem_of(a.mass) + str(k + 1)
+
+# receptor features (indices fixed; coordinates read per frame)
+rec_donors, rec_acc, rec_hphob, rec_rings, rec_cat, rec_ani = [], [], [], [], [], []
+for res in prot.residues:
+    seg = (res.segid or "").strip()
+    # drop auto-generated segids (seg_0_system1, SYSTEM, ...); keep real chain ids
+    if seg.lower().startswith("seg_") or seg.upper() in ("", "SYSTEM", "SYST", "0"):
+        seg = ""
+    tag = (seg + ":" if seg else "") + "%s%d" % (res.resname, res.resid)
+    name2idx = {a.name: int(a.index) for a in res.atoms}
+    for a in res.atoms:
+        e = elem_of(a.mass)
+        if e in ("N", "O"):
+            hidx = [int(b.index) for b in a.bonded_atoms if b.mass < 1.5]
+            if hidx:
+                rec_donors.append((int(a.index), hidx, tag, a.name))
+            if e == "O" or not hidx:
+                rec_acc.append((int(a.index), tag, a.name))
+        if e == "C":
+            if not any(elem_of(b.mass) in ("N", "O") for b in a.bonded_atoms):
+                rec_hphob.append((int(a.index), tag, a.name))
+    rn = AROMATIC_RING.get(res.resname)
+    if rn and all(n in name2idx for n in rn):
+        rec_rings.append(([name2idx[n] for n in rn], tag))
+    for n in CATION_ATOMS.get(res.resname, []):
+        if n in name2idx: rec_cat.append((name2idx[n], tag, n))
+    for n in ANION_ATOMS.get(res.resname, []):
+        if n in name2idx: rec_ani.append((name2idx[n], tag, n))
+
+def angle_ok(d, h, a):
+    v1, v2 = d - h, a - h
+    n1, n2 = np.linalg.norm(v1), np.linalg.norm(v2)
+    if n1 == 0 or n2 == 0: return True
+    c = float(np.dot(v1, v2) / (n1 * n2))
+    return np.degrees(np.arccos(max(-1.0, min(1.0, c)))) >= 120.0
+
+def ring_centre(P, idxs): return P[idxs].mean(axis=0)
+
+nfr = len(u.trajectory)
+stride = max(1, nfr // 200)
+per_frame = []
+occ = {}  # key -> [count, dist_sum]
+def bump(key, dist):
+    e = occ.setdefault(key, [0, 0.0]); e[0] += 1; e[1] += dist
+
+n_used = 0
+for ts in u.trajectory[::stride]:
+    P = u.atoms.positions
+    n_used += 1
+    seen = {"h_bond": set(), "hydrophobic": set(), "pi_pi": set(),
+            "pi_cation": set(), "salt_bridge": set()}
+    # hydrogen bonds
+    for d, hs in lig_donors:
+        for a, tag, aname in rec_acc:
+            dist = np.linalg.norm(P[d] - P[a])
+            if dist <= HB and any(angle_ok(P[d], P[h], P[a]) for h in hs):
+                k = ("h_bond", tag, aname, lig_lab[d]); bump(k, dist); seen["h_bond"].add(k)
+    for d, hs, tag, dname in rec_donors:
+        for a in lig_acceptors:
+            dist = np.linalg.norm(P[d] - P[a])
+            if dist <= HB and any(angle_ok(P[d], P[h], P[a]) for h in hs):
+                k = ("h_bond", tag, dname, lig_lab[a]); bump(k, dist); seen["h_bond"].add(k)
+    # hydrophobic: closest carbon pair per residue this frame
+    closest = {}
+    for lc in lig_hphob:
+        for rc, tag, rname in rec_hphob:
+            dist = np.linalg.norm(P[lc] - P[rc])
+            if dist <= HP and (tag not in closest or dist < closest[tag]):
+                closest[tag] = dist
+    for tag, dist in closest.items():
+        k = ("hydrophobic", tag, "-", "-"); bump(k, dist); seen["hydrophobic"].add(k)
+    # pi-pi
+    for lr in lig_rings:
+        lc = ring_centre(P, lr)
+        for ridx, tag in rec_rings:
+            dist = np.linalg.norm(lc - ring_centre(P, ridx))
+            if dist <= PP:
+                k = ("pi_pi", tag, "ring", "ring"); bump(k, dist); seen["pi_pi"].add(k)
+    # pi-cation (ligand ring / receptor cation, and ligand cation / receptor ring)
+    for lr in lig_rings:
+        lc = ring_centre(P, lr)
+        for c, tag, cname in rec_cat:
+            dist = np.linalg.norm(lc - P[c])
+            if dist <= PC:
+                k = ("pi_cation", tag, cname, "ring"); bump(k, dist); seen["pi_cation"].add(k)
+    for c in lig_cat:
+        for ridx, tag in rec_rings:
+            dist = np.linalg.norm(P[c] - ring_centre(P, ridx))
+            if dist <= PC:
+                k = ("pi_cation", tag, "ring", lig_lab[c]); bump(k, dist); seen["pi_cation"].add(k)
+    # salt bridges
+    for lc in lig_cat:
+        for a, tag, aname in rec_ani:
+            dist = np.linalg.norm(P[lc] - P[a])
+            if dist <= SB:
+                k = ("salt_bridge", tag, aname, lig_lab[lc]); bump(k, dist); seen["salt_bridge"].add(k)
+    for la in lig_ani:
+        for c, tag, cname in rec_cat:
+            dist = np.linalg.norm(P[la] - P[c])
+            if dist <= SB:
+                k = ("salt_bridge", tag, cname, lig_lab[la]); bump(k, dist); seen["salt_bridge"].add(k)
+    per_frame.append({"time_ns": u.trajectory.time / 1000.0,
+                      "h_bonds": len(seen["h_bond"]),
+                      "hydrophobic": len(seen["hydrophobic"]),
+                      "pi_pi": len(seen["pi_pi"]),
+                      "pi_cation": len(seen["pi_cation"]),
+                      "salt_bridge": len(seen["salt_bridge"])})
+
+pd.DataFrame(per_frame).round(4).to_csv(out / "contacts_per_frame.csv", index=False)
+rows = []
+for (typ, tag, pa, la), (cnt, dsum) in occ.items():
+    rows.append({"type": typ, "residue": tag, "protein_atom": pa, "ligand_atom": la,
+                 "occupancy_percent": round(100.0 * cnt / max(1, n_used), 1),
+                 "mean_distance_A": round(dsum / cnt, 2)})
+df = pd.DataFrame(rows)
+if len(df):
+    df = df.sort_values(["type", "occupancy_percent"], ascending=[True, False])
+df.to_csv(out / "contacts_occupancy.csv", index=False)
+print("contacts over %d frames; %d residue-contacts" % (n_used, len(rows)))
+'''
+
+
 MMCSV_PY = r'''
 """Split gmx_MMPBSA's stacked energy_per_frame.csv into clean tables.
 
@@ -204,9 +455,11 @@ def write_metrics(sysdir: Path) -> None:
     (sysdir / "mkndx.py").write_text(MKNDX_PY)
     (sysdir / "mmcsv.py").write_text(MMCSV_PY)
     (sysdir / "sasa_csv.py").write_text(SASA_CSV_PY)
+    (sysdir / "ligand_roles.py").write_text(LIGROLES_PY)
+    (sysdir / "contacts.py").write_text(CONTACTS_PY)
 
 
-def write_analysis_pbs(sysdir: Path, gmx: dict, md_env_py: str,
+def write_analysis_pbs(sysdir: Path, gmx: dict, md_env_py: str, gp_env_py: str,
                        do_mmgbsa: bool = True) -> Path:
     pbs = sysdir / "analysis.pbs"
     mmgbsa_block = _MMGBSA_BLOCK if do_mmgbsa else "echo 'MM/GBSA skipped'\n"
@@ -246,6 +499,11 @@ rm -f analysis/complex_mol.xtc
 
 # RMSD / RMSF / Rg / PCA + 30 MM/GBSA frames (MDAnalysis)
 "$PY" metrics.py "{sysdir}"
+
+# Typed protein-ligand contacts over the trajectory (H-bond, hydrophobic,
+# pi-pi, pi-cation, salt bridge) with per-residue occupancy
+"{gp_env_py}" ligand_roles.py "{sysdir}" || echo "ligand perception failed; contact analysis skipped"
+"$PY" contacts.py "{sysdir}" || echo "contact-type analysis failed"
 
 # H-bonds protein<->ligand
 printf "Protein\\nLIG\\n" | $GMX hbond -s "$TPR" -f analysis/complex_fit.xtc -n "$NDX" \\
@@ -339,8 +597,9 @@ cd ../..
 def build(sysdir: Path, gmx: dict, do_mmgbsa: bool = True) -> Path:
     write_metrics(sysdir)
     md_env_py = str(MD_ENV_BIN / "python")
+    gp_env_py = str(GP_ENV_BIN / "python")
     gmx = dict(gmx)
     gmx.setdefault("gcc", "gcc/12.2.0")
     gmx.setdefault("cuda_lib",
                    "/cm/shared/apps/cuda12.2/toolkit/12.2.2/targets/x86_64-linux/lib")
-    return write_analysis_pbs(sysdir, gmx, md_env_py, do_mmgbsa=do_mmgbsa)
+    return write_analysis_pbs(sysdir, gmx, md_env_py, gp_env_py, do_mmgbsa=do_mmgbsa)

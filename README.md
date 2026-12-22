@@ -246,8 +246,10 @@ It remembers what is done and skips it. Check on jobs with `qstat -u $USER`.
    the ranking and asks which to simulate: `all`, a number (top N), or names. It then
    finds a GROMACS GPU module, parameterizes the ligand, builds the system, equilibrates
    and runs MD on the GPU queue.
-6. **Analysis?** — RMSD, RMSF, radius of gyration, SASA, H-bonds, PCA, non-bonded energy
-   over the trajectory, MM/GBSA (+MM/PBSA). Every result is a CSV.
+6. **Analysis?** — RMSD, RMSF, radius of gyration, SASA, H-bonds, typed protein-ligand
+   contacts (H-bond / hydrophobic / pi-pi / pi-cation / salt bridge, with the residues
+   and how often each is present over the run), PCA, non-bonded energy over the
+   trajectory, MM/GBSA (+MM/PBSA). Every result is a CSV.
 7. **Figures?** — 300 dpi PNGs.
 
 ## What you get (inside `--workdir`)
@@ -260,6 +262,8 @@ docking/interactions_detail.csv             one row per contact: type, residue, 
 docking/<lig>/top_poses/pose{1,2,3}.pdbqt + .sdf
 md/<lig>/prod/md.xtc                        production trajectory
 md/<lig>/analysis/rmsd.csv rmsf.csv gyrate.csv hbonds.csv nonbonded.csv
+md/<lig>/analysis/contacts_per_frame.csv     typed contacts (H-bond/hydrophobic/pi/salt) per frame
+md/<lig>/analysis/contacts_occupancy.csv     each residue contact: type, atoms, % frames, mean distance
 md/<lig>/analysis/sasa.csv                  protein / ligand / complex SASA (nm^2) and
                                             buried interface area = (Sp + Sl - Sc) / 2
 md/<lig>/analysis/pca_projection.csv pca_variance.csv

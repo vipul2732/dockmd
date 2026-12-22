@@ -258,7 +258,7 @@ def stage_analysis(workdir: Path, state: dict) -> dict:
     if not state.get("md_jobs"):
         return state
     if not util.ask_yesno(
-        "Run MD analysis (RMSD, RMSF, Rg, SASA, H-bonds, PCA, non-bonded, MM/GBSA)?",
+        "Run MD analysis (RMSD, RMSF, Rg, SASA, H-bonds, contacts, PCA, non-bonded, MM/GBSA)?",
         True):
         return state
     if not util.have_pbs():

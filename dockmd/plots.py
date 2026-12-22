@@ -106,6 +106,39 @@ if p.exists():
     fig.tight_layout()
     save(fig, "sasa.png")
 
+# Typed contact occupancy (which residues, how often) + counts over time
+p = an / "contacts_occupancy.csv"
+if p.exists():
+    df = pd.read_csv(p)
+    if len(df):
+        colors = {"h_bond": "C0", "hydrophobic": "C1", "pi_pi": "C2",
+                  "pi_cation": "C4", "salt_bridge": "C3"}
+        top = df.sort_values("occupancy_percent", ascending=False).head(15)
+        top = top.iloc[::-1]
+        labels = [f"{r.residue} [{r.type}]" for r in top.itertuples()]
+        fig, ax = plt.subplots(figsize=(7, max(3, 0.4 * len(top) + 1)))
+        ax.barh(range(len(top)), top["occupancy_percent"],
+                color=[colors.get(t, "C7") for t in top["type"]])
+        ax.set_yticks(range(len(top))); ax.set_yticklabels(labels, fontsize=9)
+        ax.set_xlabel("Occupancy (% of frames)")
+        ax.set_title("Protein-ligand contacts (top 15 by occupancy)")
+        handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in colors.values()]
+        ax.legend(handles, colors.keys(), frameon=False, fontsize=8, loc="lower right")
+        save(fig, "contacts_occupancy.png")
+
+p = an / "contacts_per_frame.csv"
+if p.exists():
+    df = pd.read_csv(p)
+    fig, ax = plt.subplots(figsize=(6, 4))
+    for col, lab in (("h_bonds", "H-bond"), ("hydrophobic", "hydrophobic"),
+                     ("pi_pi", "pi-pi"), ("pi_cation", "pi-cation"),
+                     ("salt_bridge", "salt bridge")):
+        if col in df and df[col].sum() > 0:
+            ax.plot(df["time_ns"], df[col], lw=1.0, label=lab)
+    ax.set_xlabel("Time (ns)"); ax.set_ylabel("Number of contacts")
+    ax.legend(frameon=False, fontsize=8)
+    save(fig, "contacts_counts.png")
+
 # MM/GBSA (and MM/PBSA) binding free energy per frame
 try:
     fig, ax = plt.subplots(figsize=(6, 4))
