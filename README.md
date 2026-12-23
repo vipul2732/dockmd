@@ -17,7 +17,7 @@ clusters: see [Using another cluster](#using-another-cluster).
 
 ## Quick start (copy and paste)
 
-Log in to your cluster's login node, then run these four commands one at a time:
+Log in to your cluster's login node, then run these four commands **one at a time**:
 
 ```bash
 git clone https://github.com/vipul2732/dockmd.git ~/dockmd     # 1. get the tool
