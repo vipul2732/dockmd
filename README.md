@@ -1,4 +1,4 @@
-# dockmd — interactive docking + MD + analysis for PBS HPC clusters
+# dockmd: interactive docking + MD + analysis for PBS HPC clusters
 
 One interactive tool that takes a **protein** and one or more **ligands** and walks
 through the whole study, asking you a question at each step:
