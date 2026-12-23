@@ -48,7 +48,7 @@ anyone else's folder, and nothing is installed system-wide.
 ---
 
 ## If you are new to the command line
-_
+
 **You do not need to be a programmer. You need about ten commands.**
 
 **What is the terminal?** The text window you get after logging in to the cluster
