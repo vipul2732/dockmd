@@ -57,8 +57,71 @@ def stage_mode(state: dict) -> dict:
     return state
 
 
+def _inputs_md_from_complex(workdir: Path, state: dict) -> dict:
+    cx = util.ask_path("Path to the complex file (PDB with protein + docked ligand)")
+    cands = prepare.complex_ligand_residues(cx)
+    if not cands:
+        util.die("no ligand found in the complex (only protein/water/ions). "
+                 "Check the file, or provide separate protein and ligand files.")
+    util.say(f"  found {len(cands)} non-protein residue(s) in the complex:")
+    for i, c in enumerate(cands, 1):
+        util.say(f"   {i}. {c['resname']} chain {c['chain']} #{c['resseq']} "
+                 f"({c['n_atoms']} atoms)")
+    if len(cands) == 1:
+        chosen = cands
+    else:
+        raw = util.ask("Which to simulate as the ligand? number(s) "
+                       "comma-separated, or 'all'", "1").strip().lower()
+        if raw == "all":
+            chosen = cands
+        else:
+            picks = {p.strip() for p in raw.split(",")}
+            chosen = [cands[i - 1] for i in range(1, len(cands) + 1)
+                      if str(i) in picks]
+        if not chosen:
+            util.die("no valid selection")
+
+    split = workdir / "complex_split"
+    prot_pdb = split / "protein.pdb"
+    prepare.write_protein_only(cx, prot_pdb)
+    util.head("Preparing receptor and ligand(s) from the complex")
+    rec = prepare.prepare_receptor(prot_pdb, workdir / "receptor")
+    state["receptor_input"] = str(cx)
+    state["receptor"] = rec
+
+    util.say("A ligand taken from a PDB has no bond orders. Giving its SMILES "
+             "(recommended) lets the tool rebuild the correct chemistry; press "
+             "Enter to let it guess from the 3D geometry.")
+    lig_states = []
+    used: dict = {}
+    for c in chosen:
+        base = prepare._clean_name(f"{c['resname']}_{c['chain']}{c['resseq']}",
+                                   c["resname"])
+        name = base if base not in used else f"{base}_{used[base] + 1}"
+        used[base] = used.get(base, 0) + 1
+        lig_pdb = split / f"{name}.pdb"
+        prepare.write_ligand_only(cx, c, lig_pdb)
+        smi = util.ask(f"SMILES for {c['resname']} (Enter to skip)", "").strip()
+        try:
+            info = prepare.prepare_ligand_from_pdb(
+                lig_pdb, workdir / "ligands" / name, name, smiles=smi or None)
+        except ValueError as exc:
+            util.warn(f"skipping {name}: {exc}")
+            continue
+        info["source"] = str(cx)
+        info["formal_charge"] = prepare.ligand_formal_charge(Path(info["ligand_sdf"]))
+        lig_states.append(info)
+    if not lig_states:
+        util.die("no ligand could be prepared from the complex")
+    state["ligands"] = lig_states
+    return state
+
+
 def stage_inputs_md(workdir: Path, state: dict) -> dict:
     util.head("Inputs (MD from docked poses)")
+    if util.ask_yesno("Do you have a single combined complex file "
+                      "(protein + docked ligand together)?", False):
+        return _inputs_md_from_complex(workdir, state)
     util.say("Provide the protein and the docked ligand pose(s) as SEPARATE files.")
     util.say("The pose must keep its docked 3D coordinates: .sdf .mol2 .mol .pdb")
     util.say("(a multi-molecule .sdf is fine; each molecule becomes one MD system).")

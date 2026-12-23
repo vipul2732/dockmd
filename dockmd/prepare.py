@@ -239,6 +239,118 @@ print('ligand heavy atoms:', mol.GetNumHeavyAtoms(),
 """
 
 
+_AA = {
+    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE",
+    "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",
+    "HID", "HIE", "HIP", "CYX", "CYM", "ASH", "GLH", "LYN", "MSE", "SEC",
+    "PYL", "ACE", "NME", "NMA",
+}
+_SOLV_ION = {
+    "HOH", "WAT", "H2O", "TIP3", "SPC", "NA", "CL", "K", "MG", "ZN", "CA",
+    "MN", "FE", "CU", "NI", "CO", "SO4", "PO4", "CL-", "NA+", "K+", "BR",
+    "IOD", "NAG", "EDO", "GOL", "DMS",
+}
+
+
+def complex_ligand_residues(pdb: Path) -> list[dict]:
+    """List non-protein, non-solvent residues in a complex (candidate ligands)."""
+    seen: dict = {}
+    for line in Path(pdb).read_text().splitlines():
+        if line[:6].strip() not in ("ATOM", "HETATM"):
+            continue
+        rn = line[17:20].strip()
+        if rn in _AA or rn in _SOLV_ION:
+            continue
+        key = (rn, (line[21].strip() or " "), line[22:26].strip())
+        seen[key] = seen.get(key, 0) + 1
+    return [{"resname": k[0], "chain": k[1], "resseq": k[2], "n_atoms": v}
+            for k, v in seen.items()]
+
+
+def write_protein_only(pdb: Path, out: Path) -> None:
+    """Write just the amino-acid residues (drops ligand, water, ions)."""
+    keep = []
+    for line in Path(pdb).read_text().splitlines():
+        tag = line[:6].strip()
+        if tag in ("ATOM", "HETATM"):
+            if line[17:20].strip() in _AA:
+                keep.append(line)
+        elif tag == "TER":
+            keep.append(line)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Path(out).write_text("\n".join(keep) + "\nEND\n")
+
+
+def write_ligand_only(pdb: Path, sel: dict, out: Path) -> None:
+    """Write just the atoms of one residue (the chosen ligand) to a PDB."""
+    keep = []
+    for line in Path(pdb).read_text().splitlines():
+        if line[:6].strip() not in ("ATOM", "HETATM"):
+            continue
+        if (line[17:20].strip() == sel["resname"]
+                and (line[21].strip() or " ") == sel["chain"]
+                and line[22:26].strip() == sel["resseq"]):
+            keep.append(line)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Path(out).write_text("\n".join(keep) + "\nEND\n")
+
+
+_LIGAND_FROM_PDB = r"""
+from rdkit import Chem
+from rdkit.Chem import AllChem
+
+lig_pdb, out, name, smiles = {lig_pdb!r}, {sdf!r}, {name!r}, {smiles!r}
+mol = Chem.MolFromPDBFile(lig_pdb, removeHs=True, sanitize=True)
+if mol is None:
+    mol = Chem.MolFromPDBFile(lig_pdb, removeHs=True, sanitize=False)
+if mol is None:
+    raise SystemExit('could not read ligand atoms from the complex')
+
+if smiles:
+    tmpl = Chem.MolFromSmiles(smiles)
+    if tmpl is None:
+        raise SystemExit('could not parse the SMILES you gave')
+    try:
+        mol = AllChem.AssignBondOrdersFromTemplate(tmpl, mol)
+    except Exception as e:
+        raise SystemExit('SMILES does not match the ligand atoms in the complex: '
+                         + str(e))
+else:
+    try:
+        from rdkit.Chem import rdDetermineBonds
+        rdDetermineBonds.DetermineBondOrders(mol, charge=0)
+    except Exception as e:
+        print('warning: bond perception without a template may be wrong:', e)
+
+try:
+    Chem.SanitizeMol(mol)
+except Exception as e:
+    print('warning: sanitize issue:', e)
+mol = Chem.AddHs(mol, addCoords=True)
+mol.SetProp('_Name', name)
+w = Chem.SDWriter(out); w.write(mol); w.close()
+print('ligand heavy atoms:', mol.GetNumHeavyAtoms(),
+      'formal charge:', Chem.GetFormalCharge(mol))
+"""
+
+
+def prepare_ligand_from_pdb(lig_pdb: Path, outdir: Path, name: str,
+                            smiles: str | None = None) -> dict:
+    """Rebuild a docked ligand (coords kept) from PDB atoms, using a SMILES
+    template when available to recover bond orders."""
+    outdir.mkdir(parents=True, exist_ok=True)
+    sdf = outdir / "ligand.sdf"
+    script = outdir / "_lig_from_pdb.py"
+    script.write_text(_LIGAND_FROM_PDB.format(
+        lig_pdb=str(lig_pdb), sdf=str(sdf), name=name, smiles=smiles or ""))
+    log = outdir / "prepare.log"
+    if util.run([_py(), str(script)], check=False, log=log).returncode != 0 \
+            or not sdf.exists():
+        raise ValueError(f"could not rebuild ligand from the complex (see {log})")
+    util.say(f"  ligand ready from complex: {name} (pose kept for MD)")
+    return {"name": name, "ligand_sdf": str(sdf)}
+
+
 def ligand_formal_charge(sdf: Path) -> int:
     script = sdf.parent / "_charge.py"
     script.write_text(

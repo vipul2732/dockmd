@@ -255,36 +255,65 @@ dockmd --workdir ~/my_study/run2
 
 ### Option 2: you already have docked complexes (MD only)
 
-Give the **protein** and the **docked ligand pose(s)** as two separate files.
+First it asks whether you have **one combined complex file** or **separate files**:
+
+```
+Do you have a single combined complex file (protein + docked ligand together)? [y/N]:
+```
+
+**(a) One combined complex file** (answer `y`). Give a single `.pdb` that has the protein
+and the docked ligand together. The tool splits it for you:
+
+- It lists the non-protein residues it finds (ligand candidates) and, if there is more
+  than one, asks which to simulate. Waters and common ions are ignored automatically.
+- It then asks for the ligand's **SMILES**. A ligand in a PDB has no bond orders, so the
+  SMILES lets the tool rebuild the correct chemistry (aromatic rings, double bonds,
+  charge) onto the docked coordinates. Press Enter to let it guess from the 3D geometry
+  instead (less reliable, so SMILES is recommended).
+
+```
+Enter 1, 2, or 3 [1]: >>> 2
+Do you have a single combined complex file ...? [y/N]: >>> y
+Path to the complex file (PDB with protein + docked ligand): >>> ~/my_study/complex.pdb
+  found 1 non-protein residue(s) in the complex:
+   1. LIG chain L #1 (92 atoms)
+SMILES for LIG (Enter to skip): >>> CC(C)(C)NC(=O)[C@@H]1CN(Cc2cccnc2)CCN1...
+```
+
+**(b) Separate files** (answer `N`). Give the protein and the docked ligand pose(s) as
+two inputs:
 
 | It asks for | Accepted |
 |---|---|
 | Protein structure | a `.pdb` file |
 | Docked ligand pose(s) | `.sdf`, `.mol2`, `.mol` or `.pdb`; one file, a folder, or comma-separated paths. A multi-molecule `.sdf` is fine — each molecule becomes its own MD system |
 
-Example session (what you type is after `>>>`):
-
 ```
-Enter 1, 2, or 3 [1]: >>> 2
+Do you have a single combined complex file ...? [y/N]: >>> n
 Path to the protein structure (PDB): >>> ~/my_study/protein.pdb
 Path to docked ligand pose file(s) or folder: >>> ~/my_study/poses/
   3 pose(s): compound_A, compound_B, compound_C
+```
+
+Either way, it then runs MD and analysis:
+
+```
 Run MD simulation now? [Y/n]: >>> y
 Production length (ns) [100.0]: >>> 100
 Temperature (K) [310.0]: >>> Enter
-Simulate which? 'all', a number N (top N), or comma-separated names [all]: >>> compound_A, compound_C
+Simulate which? 'all', a number N (top N), or comma-separated names [all]: >>> all
 ```
 
 Things to know:
 
-- The ligand pose keeps its **docked 3D coordinates exactly**; the tool only adds hydrogens
-  and works out the ligand's net charge. It does not re-dock or move the ligand.
-- Protein and ligand must be **separate files**. If your docking program gave you one
-  combined complex PDB, save the ligand into its own file first (for example by deleting
-  the protein lines, or exporting the ligand from PyMOL/Chimera).
+- The ligand keeps its **docked 3D coordinates exactly**; the tool only adds hydrogens and
+  works out the net charge. It does not re-dock or move the ligand.
+- For a combined file, a **SMILES is strongly recommended** — `.pdb` stores no bond orders,
+  so without it charged or aromatic ligands can be rebuilt incorrectly. If you have the
+  ligand as an `.sdf`/`.mol2` (which do keep bond orders), using separate files is simplest.
 - The protein preparation removes waters, ions and cofactors, so a complex that needs an
   essential cofactor or metal in the site will not keep it.
-- With several poses it asks which to simulate: `all`, a number, or names. There is no
+- With several ligands it asks which to simulate: `all`, a number, or names. There is no
   affinity ranking in this mode because nothing was docked.
 - After MD it offers the same analysis and figures as the full pipeline.
 
