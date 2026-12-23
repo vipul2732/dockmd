@@ -228,19 +228,115 @@ It remembers what is done and skips it. Check on jobs with `qstat -u $USER`.
 
 ---
 
-## Three ways to start
+## Three ways to start (you do not have to run everything)
 
-The first question lets you pick where to jump in, so you only provide what you have:
+You do **not** need to run the whole pipeline. Right after the requirements check, the
+tool asks where you want to jump in, so you only provide what you already have:
 
-1. **Full pipeline** — docking → MD → analysis. Give a protein and ligand(s).
-2. **MD + analysis only** — you already have docked complex(es). Give the protein and the
-   docked ligand pose(s) as separate files (`.sdf/.mol2/.mol/.pdb`); the docked
-   coordinates are kept as is, hydrogens are added, and the tool goes straight to building
-   and running MD, then analysis.
-3. **Analysis only** — you already have GROMACS trajectories. Give a `.tpr` and `.xtc` for
-   each system (and, if you have them, a final `.gro`, the topology `.top`, and a ligand
-   `.sdf`). With a topology it also does the non-bonded-energy rerun and MM/GBSA; the
-   ligand `.sdf` enables the typed contact analysis. You can queue several systems in a row.
+```
+What do you want to do?
+  1. Full pipeline: docking -> MD -> analysis
+  2. MD + analysis only: you already have docked complex(es)
+  3. Analysis only: you already have GROMACS trajectory/ies
+Enter 1, 2, or 3 [1]: >>> 2
+```
+
+| You have... | Choose | What it does for you |
+|---|---|---|
+| a protein and ligand(s) to dock | **1** | docking → MD → analysis → figures |
+| a protein and **already docked** ligand pose(s) | **2** | MD → analysis → figures (no docking) |
+| **finished MD trajectories** | **3** | analysis → figures only |
+
+The command is the same in every case; only your answer to the first question changes:
+
+```bash
+dockmd --workdir ~/my_study/run2
+```
+
+### Option 2: you already have docked complexes (MD only)
+
+Give the **protein** and the **docked ligand pose(s)** as two separate files.
+
+| It asks for | Accepted |
+|---|---|
+| Protein structure | a `.pdb` file |
+| Docked ligand pose(s) | `.sdf`, `.mol2`, `.mol` or `.pdb`; one file, a folder, or comma-separated paths. A multi-molecule `.sdf` is fine — each molecule becomes its own MD system |
+
+Example session (what you type is after `>>>`):
+
+```
+Enter 1, 2, or 3 [1]: >>> 2
+Path to the protein structure (PDB): >>> ~/my_study/protein.pdb
+Path to docked ligand pose file(s) or folder: >>> ~/my_study/poses/
+  3 pose(s): compound_A, compound_B, compound_C
+Run MD simulation now? [Y/n]: >>> y
+Production length (ns) [100.0]: >>> 100
+Temperature (K) [310.0]: >>> Enter
+Simulate which? 'all', a number N (top N), or comma-separated names [all]: >>> compound_A, compound_C
+```
+
+Things to know:
+
+- The ligand pose keeps its **docked 3D coordinates exactly**; the tool only adds hydrogens
+  and works out the ligand's net charge. It does not re-dock or move the ligand.
+- Protein and ligand must be **separate files**. If your docking program gave you one
+  combined complex PDB, save the ligand into its own file first (for example by deleting
+  the protein lines, or exporting the ligand from PyMOL/Chimera).
+- The protein preparation removes waters, ions and cofactors, so a complex that needs an
+  essential cofactor or metal in the site will not keep it.
+- With several poses it asks which to simulate: `all`, a number, or names. There is no
+  affinity ranking in this mode because nothing was docked.
+- After MD it offers the same analysis and figures as the full pipeline.
+
+### Option 3: you already have MD trajectories (analysis only)
+
+For each system give the files below. Only the first two are required; each optional
+file you add switches on more analysis:
+
+| It asks for | Required? | What it enables |
+|---|---|---|
+| A name for the system | yes | used for the output folder |
+| `.tpr` (run input) | **yes** | everything |
+| `.xtc` (trajectory) | **yes** | everything |
+| final structure `.gro` | optional | with the topology: the non-bonded energy rerun |
+| topology `.top` | optional | with a `.gro`: non-bonded energy over time; on its own: **MM/GBSA and MM/PBSA** |
+| ligand pose `.sdf` | optional | typed contacts: H-bond, hydrophobic, pi–pi, pi–cation, salt bridge, with the residues and **occupancy** |
+
+Press **Enter** to skip an optional file. After each system it asks **"Add another
+system?"**, so you can queue many trajectories in one go.
+
+Example session:
+
+```
+Enter 1, 2, or 3 [1]: >>> 3
+Name for this system (e.g. AKT1_RI19): >>> AKT1_RI19
+  path to .tpr (run input): >>> ~/runs/akt1_ri19/prod.tpr
+  path to .xtc (trajectory): >>> ~/runs/akt1_ri19/prod.xtc
+  path to final structure .gro (Enter to skip): >>> ~/runs/akt1_ri19/prod.gro
+  path to topology .top (Enter to skip): >>> ~/runs/akt1_ri19/topol.top
+  path to ligand pose .sdf for contacts (Enter to skip): >>> ~/runs/akt1_ri19/ligand.sdf
+Add another system? [y/N]: >>> n
+Run MD analysis (RMSD, RMSF, Rg, SASA, H-bonds, contacts, PCA, non-bonded, MM/GBSA)? [Y/n]: >>> y
+Include MM/GBSA (and MM/PBSA)? [Y/n]: >>> y
+Wait for analysis jobs to finish? [Y/n]: >>> y
+Create publication-ready figures (300 dpi)? [Y/n]: >>> y
+```
+
+What you get without the optional files: RMSD, RMSF, radius of gyration, SASA, protein–
+ligand H-bond counts and PCA, plus the 300 dpi figures. The ligand is detected as
+anything in the trajectory that is not protein, water or the standard ions (`NA`, `CL`),
+so keep the trajectory to protein + ligand + solvent. Your original files are **copied**
+into `<workdir>/analysis_runs/<name>/`, so nothing of yours is modified.
+
+### Changing your mind
+
+A `--workdir` remembers the choice you made, so running the same command again simply
+resumes. To start a different kind of run (say, analysis after an MD-only run), use a
+**new folder**:
+
+```bash
+dockmd --workdir ~/my_study/run3
+```
 
 ## What it asks you, in order
 
