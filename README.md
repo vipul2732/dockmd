@@ -228,10 +228,25 @@ It remembers what is done and skips it. Check on jobs with `qstat -u $USER`.
 
 ---
 
+## Three ways to start
+
+The first question lets you pick where to jump in, so you only provide what you have:
+
+1. **Full pipeline** — docking → MD → analysis. Give a protein and ligand(s).
+2. **MD + analysis only** — you already have docked complex(es). Give the protein and the
+   docked ligand pose(s) as separate files (`.sdf/.mol2/.mol/.pdb`); the docked
+   coordinates are kept as is, hydrogens are added, and the tool goes straight to building
+   and running MD, then analysis.
+3. **Analysis only** — you already have GROMACS trajectories. Give a `.tpr` and `.xtc` for
+   each system (and, if you have them, a final `.gro`, the topology `.top`, and a ligand
+   `.sdf`). With a topology it also does the non-bonded-energy rerun and MM/GBSA; the
+   ligand `.sdf` enables the typed contact analysis. You can queue several systems in a row.
+
 ## What it asks you, in order
 
 1. **Requirements** — checks Vina, the conda environments, GROMACS and PBS; installs
-   anything missing.
+   anything missing. Then it asks whether you want the full pipeline, MD-only, or
+   analysis-only (see [Three ways to start](#three-ways-to-start)).
 2. **Protein and ligand paths** — prepares the receptor and every ligand for docking.
 3. **Binding site** — blind docking, site coordinates, or residues. For residues enter
    chain and number together: `A:25, B:25, A:27-30` (ranges allowed; a bare number like

@@ -41,6 +41,103 @@ def stage_setup(state: dict) -> dict:
     return state
 
 
+def stage_mode(state: dict) -> dict:
+    if state.get("mode"):
+        return state
+    util.head("What do you want to do?")
+    util.say("  1. Full pipeline: docking -> MD -> analysis")
+    util.say("       (you have a protein and ligand(s) to dock)")
+    util.say("  2. MD + analysis only: you already have docked complex(es)")
+    util.say("       (you have a protein and docked ligand pose(s))")
+    util.say("  3. Analysis only: you already have GROMACS trajectory/ies")
+    util.say("       (you have a .tpr and .xtc, and ideally a topology)")
+    choice = util.ask("Enter 1, 2, or 3", "1").strip()
+    state["mode"] = {"1": "full", "2": "md", "3": "analysis"}.get(choice, "full")
+    util.say(f"  mode: {state['mode']}")
+    return state
+
+
+def stage_inputs_md(workdir: Path, state: dict) -> dict:
+    util.head("Inputs (MD from docked poses)")
+    util.say("Provide the protein and the docked ligand pose(s) as SEPARATE files.")
+    util.say("The pose must keep its docked 3D coordinates: .sdf .mol2 .mol .pdb")
+    util.say("(a multi-molecule .sdf is fine; each molecule becomes one MD system).")
+    receptor = util.ask_path("Path to the protein structure (PDB)")
+    poses_raw = util.ask("Path to docked ligand pose file(s) or folder")
+    paths = _collect_ligands(poses_raw)
+    if not paths:
+        util.die("no ligand pose files found")
+    entries = prepare.expand_ligands(paths)
+    if not entries:
+        util.die("no ligand poses found in the given input")
+    util.say(f"  receptor: {receptor}")
+    preview = ", ".join(e["name"] for e in entries[:8])
+    more = f" (+{len(entries) - 8} more)" if len(entries) > 8 else ""
+    util.say(f"  {len(entries)} pose(s): {preview}{more}")
+
+    util.head("Preparing receptor and ligand pose(s)")
+    rec = prepare.prepare_receptor(receptor, workdir / "receptor")
+    state["receptor_input"] = str(receptor)
+    state["receptor"] = rec
+    lig_states = []
+    for e in entries:
+        try:
+            info = prepare.prepare_ligand(e, workdir / "ligands" / e["name"],
+                                          make_pdbqt=False)
+        except ValueError as exc:
+            util.warn(f"skipping {e['name']}: {exc}")
+            continue
+        info["source"] = e.get("src", "")
+        info["formal_charge"] = prepare.ligand_formal_charge(Path(info["ligand_sdf"]))
+        lig_states.append(info)
+    if not lig_states:
+        util.die("no ligand poses could be prepared")
+    state["ligands"] = lig_states
+    return state
+
+
+def stage_inputs_analysis(workdir: Path, state: dict) -> dict:
+    import shutil
+    util.head("Inputs (analysis of existing GROMACS trajectory)")
+    util.say("For each system you need a run input (.tpr) and a trajectory (.xtc).")
+    util.say("A final structure (.gro) and the topology (.top) enable the")
+    util.say("non-bonded-energy rerun and MM/GBSA; a ligand .sdf enables typed")
+    util.say("contact analysis. You can analyse several systems one after another.")
+    systems: dict = {}
+    while True:
+        name = util.ask("Name for this system (e.g. AKT1_RI19)").strip()
+        name = "".join(c if (c.isalnum() or c in "._-") else "_" for c in name) or \
+            f"system{len(systems) + 1}"
+        tpr = util.ask_path("  path to .tpr (run input)")
+        xtc = util.ask_path("  path to .xtc (trajectory)")
+        gro_raw = util.ask("  path to final structure .gro (Enter to skip)", "")
+        top_raw = util.ask("  path to topology .top (Enter to skip)", "")
+        lig_raw = util.ask("  path to ligand pose .sdf for contacts (Enter to skip)", "")
+
+        sysdir = workdir / "analysis_runs" / name
+        (sysdir / "prod").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(tpr, sysdir / "prod" / "md.tpr")
+        shutil.copyfile(xtc, sysdir / "prod" / "md.xtc")
+        has_top = False
+        if top_raw.strip():
+            shutil.copyfile(Path(top_raw).expanduser(), sysdir / "topol.top")
+            has_top = True
+        gro_src = Path(gro_raw).expanduser() if gro_raw.strip() else None
+        if gro_src and gro_src.exists():
+            shutil.copyfile(gro_src, sysdir / "prod" / "md.gro")
+            shutil.copyfile(gro_src, sysdir / "npt.gro")
+        if lig_raw.strip() and Path(lig_raw).expanduser().exists():
+            shutil.copyfile(Path(lig_raw).expanduser(), sysdir / "ligand_pose.sdf")
+        systems[name] = {"sysdir": str(sysdir), "has_top": has_top}
+        util.say(f"  added system '{name}' -> {sysdir}")
+        if not util.ask_yesno("Add another system?", False):
+            break
+    if not systems:
+        util.die("no systems provided")
+    state["analysis_inputs"] = systems
+    return state
+
+
 def stage_inputs(workdir: Path, state: dict) -> dict:
     util.head("Inputs")
     receptor = util.ask_path("Path to the protein structure (PDB)")
@@ -196,15 +293,21 @@ def _select_ligands_for_md(state: dict) -> list[dict]:
     for r in state.get("docking", {}).get("results", []):
         if r["rows"]:
             best[r["name"]] = float(r["rows"][0]["affinity_kcal_mol"])
-    ranked = sorted(names, key=lambda n: best.get(n, 0.0))
-    util.say(f"{len(names)} docked ligands, ranked by best affinity (kcal/mol):")
-    for i, n in enumerate(ranked[:15], 1):
-        util.say(f"  {i:>3}. {n:<24} {best.get(n, 0.0):.1f}")
+    if best:
+        ranked = sorted(names, key=lambda n: best.get(n, 0.0))
+        util.say(f"{len(names)} docked ligands, ranked by best affinity (kcal/mol):")
+        for i, n in enumerate(ranked[:15], 1):
+            util.say(f"  {i:>3}. {n:<24} {best.get(n, 0.0):.1f}")
+    else:
+        ranked = names
+        util.say(f"{len(names)} ligand pose(s) ready for MD:")
+        for i, n in enumerate(ranked[:15], 1):
+            util.say(f"  {i:>3}. {n}")
     if len(ranked) > 15:
         util.say(f"      ... and {len(ranked) - 15} more")
     raw = util.ask(
         "Simulate which? 'all', a number N (top N), or comma-separated names",
-        "top 3").strip().lower()
+        "top 3" if best else "all").strip().lower()
     if raw == "all":
         chosen = set(names)
     elif raw.startswith("top") and raw.split()[-1].isdigit():
@@ -235,9 +338,13 @@ def stage_md(workdir: Path, state: dict) -> dict:
     receptor_pdb = Path(state["receptor"]["receptor_H"])
     md_jobs = state.setdefault("md_jobs", {})
     for lig in chosen:
-        # rank-1 pose for this ligand
-        res = next(r for r in state["docking"]["results"] if r["name"] == lig["name"])
-        pose_sdf = Path(res["rows"][0]["pose_sdf"])
+        # docked rank-1 pose (full pipeline) or the supplied pose (MD-only mode)
+        results = state.get("docking", {}).get("results")
+        if results:
+            res = next(r for r in results if r["name"] == lig["name"])
+            pose_sdf = Path(res["rows"][0]["pose_sdf"])
+        else:
+            pose_sdf = Path(lig["ligand_sdf"])
         sysdir = workdir / "md" / lig["name"]
         pbs = mdbuild.build(sysdir, receptor_pdb, pose_sdf,
                             int(lig["formal_charge"]), temp, ns, gmx)
@@ -255,7 +362,14 @@ def stage_md(workdir: Path, state: dict) -> dict:
 
 
 def stage_analysis(workdir: Path, state: dict) -> dict:
-    if not state.get("md_jobs"):
+    # systems to analyse: freshly-run MD (full/md modes) or user-supplied ones
+    if state.get("md_jobs"):
+        systems = {n: {"sysdir": Path(i["sysdir"]), "has_top": True}
+                   for n, i in state["md_jobs"].items()}
+    elif state.get("analysis_inputs"):
+        systems = {n: {"sysdir": Path(i["sysdir"]), "has_top": i.get("has_top", False)}
+                   for n, i in state["analysis_inputs"].items()}
+    else:
         return state
     if not util.ask_yesno(
         "Run MD analysis (RMSD, RMSF, Rg, SASA, H-bonds, contacts, PCA, non-bonded, MM/GBSA)?",
@@ -265,14 +379,16 @@ def stage_analysis(workdir: Path, state: dict) -> dict:
         util.warn("PBS not available; cannot submit analysis jobs from here.")
         return state
     gmx = state["env"]["gromacs"] or environ.find_gromacs_gpu()
-    do_mmgbsa = util.ask_yesno("Include MM/GBSA (and MM/PBSA)?", True)
+    any_top = any(s["has_top"] for s in systems.values())
+    do_mmgbsa = (util.ask_yesno("Include MM/GBSA (and MM/PBSA)?", True)
+                 if any_top else False)
     an_jobs = state.setdefault("analysis_jobs", {})
-    for name, info in state["md_jobs"].items():
-        sysdir = Path(info["sysdir"])
+    for name, info in systems.items():
+        sysdir = info["sysdir"]
         if not (sysdir / "prod" / "md.xtc").exists():
             util.warn(f"{name}: prod/md.xtc not found; MD may not have finished. Skipping.")
             continue
-        pbs = analysis_mod.build(sysdir, gmx, do_mmgbsa=do_mmgbsa)
+        pbs = analysis_mod.build(sysdir, gmx, do_mmgbsa=do_mmgbsa and info["has_top"])
         job = util.qsub(pbs, name=f"an_{name}"[:14], out=sysdir / "analysis.out")
         an_jobs[name] = {"job": job, "sysdir": str(sysdir)}
     util.save_state(workdir, state)
@@ -329,16 +445,29 @@ def main(argv=None) -> int:
         util.say("Setup complete.")
         return 0
 
-    if "ligands" not in state:
-        state = stage_inputs(workdir, state); util.save_state(workdir, state)
-    if "box" not in state:
-        state = stage_box(state); util.save_state(workdir, state)
-    if "docking" not in state:
-        state = stage_dock(workdir, state); util.save_state(workdir, state)
+    state = stage_mode(state); util.save_state(workdir, state)
+    mode = state.get("mode", "full")
 
-    state = stage_md(workdir, state); util.save_state(workdir, state)
-    state = stage_analysis(workdir, state); util.save_state(workdir, state)
-    state = stage_plots(state); util.save_state(workdir, state)
+    if mode == "analysis":
+        if "analysis_inputs" not in state:
+            state = stage_inputs_analysis(workdir, state); util.save_state(workdir, state)
+        state = stage_analysis(workdir, state); util.save_state(workdir, state)
+        state = stage_plots(state); util.save_state(workdir, state)
+    else:
+        if "ligands" not in state:
+            if mode == "md":
+                state = stage_inputs_md(workdir, state)
+            else:
+                state = stage_inputs(workdir, state)
+            util.save_state(workdir, state)
+        if mode == "full":
+            if "box" not in state:
+                state = stage_box(state); util.save_state(workdir, state)
+            if "docking" not in state:
+                state = stage_dock(workdir, state); util.save_state(workdir, state)
+        state = stage_md(workdir, state); util.save_state(workdir, state)
+        state = stage_analysis(workdir, state); util.save_state(workdir, state)
+        state = stage_plots(state); util.save_state(workdir, state)
 
     util.head("Done")
     util.say(f"All outputs are under: {workdir}")

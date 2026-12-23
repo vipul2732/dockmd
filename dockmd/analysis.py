@@ -97,8 +97,11 @@ from pathlib import Path
 import MDAnalysis as mda
 
 sysdir = Path(sys.argv[1])
-# topology from the .tpr, coordinates from the final .gro (needed to write groups)
-u = mda.Universe(str(sysdir / "prod" / "md.tpr"), str(sysdir / "prod" / "md.gro"))
+# topology from the .tpr; coordinates from the final .gro if present, else the
+# trajectory (analysis-only runs may not ship a .gro)
+gro = sysdir / "prod" / "md.gro"
+coords = str(gro) if gro.exists() else str(sysdir / "prod" / "md.xtc")
+u = mda.Universe(str(sysdir / "prod" / "md.tpr"), coords)
 ndx = str(sysdir / "analysis" / "index.ndx")
 LIG_SEL = "not protein and not resname SOL HOH WAT NA CL"
 if len(u.select_atoms(LIG_SEL)) == 0:
@@ -518,6 +521,11 @@ done
 "$PY" sasa_csv.py analysis || echo "could not build sasa.csv"
 
 # Non-bonded protein-ligand energy over the whole trajectory (zero-step rerun)
+# needs the topology and a compatible structure; skipped if either is missing
+RERUN_STRUCT=""
+[[ -f npt.gro ]] && RERUN_STRUCT=npt.gro
+[[ -z "$RERUN_STRUCT" && -f prod/md.gro ]] && RERUN_STRUCT=prod/md.gro
+if [[ -f topol.top && -n "$RERUN_STRUCT" ]]; then
 cat > analysis/rerun.mdp <<EOF
 integrator   = md
 dt           = 0.002
@@ -533,12 +541,15 @@ constraints  = h-bonds
 nstenergy    = 1
 energygrps   = Protein LIG
 EOF
-$GMX grompp -f analysis/rerun.mdp -c npt.gro -p topol.top -n "$NDX" \\
+$GMX grompp -f analysis/rerun.mdp -c "$RERUN_STRUCT" -p topol.top -n "$NDX" \\
   -o analysis/rerun.tpr -maxwarn 3
 mpirun -np 1 --bind-to none $GMX mdrun -s analysis/rerun.tpr -rerun prod/md.xtc \\
   -deffnm analysis/rerun -ntomp 8 -nb cpu -pme cpu
 printf "Coul-SR:Protein-LIG\\nLJ-SR:Protein-LIG\\n" | $GMX energy -f analysis/rerun.edr \\
   -o analysis/nonbonded.xvg
+else
+  echo "no topology/structure; skipping non-bonded rerun"
+fi
 
 # Convert the xvg outputs to CSV
 "$PY" - "{sysdir}" <<'PYEOF'

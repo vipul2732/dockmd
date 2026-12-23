@@ -164,12 +164,16 @@ def expand_ligands(paths: list[Path]) -> list[dict]:
     return entries
 
 
-def prepare_ligand(entry: dict, outdir: Path) -> dict:
+def prepare_ligand(entry: dict, outdir: Path, make_pdbqt: bool = True) -> dict:
+    """Write a 3D ligand SDF (and, for docking, a Meeko PDBQT).
+
+    For a docked pose (make_pdbqt=False) the existing 3D coordinates are kept as
+    is; no PDBQT is produced because MD does not need one.
+    """
     import json
     outdir.mkdir(parents=True, exist_ok=True)
     name = entry["name"]
     sdf = outdir / "ligand.sdf"
-    pdbqt = outdir / "ligand.pdbqt"
     script = outdir / "_fix_ligand.py"
     script.write_text(_LIGAND_PREP.format(entry_json=json.dumps(entry),
                                           sdf=str(sdf), name=name))
@@ -177,12 +181,17 @@ def prepare_ligand(entry: dict, outdir: Path) -> dict:
     if util.run([_py(), str(script)], check=False, log=log).returncode != 0 \
             or not sdf.exists():
         raise ValueError(f"could not build 3D structure (see {log})")
-    mk = str(ENV_BIN / "mk_prepare_ligand.py")
-    util.run([_py(), mk, "-i", str(sdf), "-o", str(pdbqt)], check=False, log=log)
-    if not pdbqt.exists():
-        raise ValueError(f"Meeko did not write a PDBQT (see {log})")
-    util.say(f"  ligand ready: {name} -> {pdbqt}")
-    return {"name": name, "ligand_sdf": str(sdf), "ligand_pdbqt": str(pdbqt)}
+    result = {"name": name, "ligand_sdf": str(sdf)}
+    if make_pdbqt:
+        pdbqt = outdir / "ligand.pdbqt"
+        mk = str(ENV_BIN / "mk_prepare_ligand.py")
+        util.run([_py(), mk, "-i", str(sdf), "-o", str(pdbqt)], check=False, log=log)
+        if not pdbqt.exists():
+            raise ValueError(f"Meeko did not write a PDBQT (see {log})")
+        result["ligand_pdbqt"] = str(pdbqt)
+    util.say(f"  ligand ready: {name}" + (f" -> {result.get('ligand_pdbqt')}"
+                                          if make_pdbqt else " (pose kept for MD)"))
+    return result
 
 
 _LIGAND_PREP = r"""
