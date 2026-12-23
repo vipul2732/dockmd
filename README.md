@@ -1,14 +1,26 @@
 # dockmd: interactive docking + MD + analysis for PBS HPC clusters
 
-One interactive tool that takes a **protein** and one or more **ligands** and walks
-through the whole study, asking you a question at each step:
+One interactive tool that walks you through a docking and MD study, asking you a question
+at each step. You do **not** have to run everything: the first question lets you start
+from whatever you already have.
+
+| You have... | Choose | What the tool does |
+|---|---|---|
+| a protein and ligand(s) to dock | **1. Full pipeline** | docking → MD → analysis → figures |
+| docked protein–ligand complex(es) (one combined file, or protein + ligand files) | **2. MD + analysis** | MD → analysis → figures |
+| finished GROMACS trajectories (`.tpr` + `.xtc`) | **3. Analysis only** | analysis → figures |
+
+The stages, in order:
 
 **docking** (AutoDock Vina, with a per-pose contact fingerprint and saved top-5
 complexes) → **MD** (GROMACS, GPU) → **analysis** (CSV tables) →
 **publication figures** (300 dpi)
 
-Analyses: RMSD, RMSF, radius of gyration, SASA, H-bonds, PCA, protein–ligand
-non-bonded energy over time, MM/GBSA and MM/PBSA.
+Analyses: RMSD, RMSF, radius of gyration, SASA, H-bonds, typed protein–ligand contacts
+(H-bond, hydrophobic, π–π, π–cation, salt bridge, with per-residue occupancy), PCA,
+protein–ligand non-bonded energy over time, MM/GBSA and MM/PBSA.
+
+Details for each starting point: [Three ways to start](#three-ways-to-start-you-do-not-have-to-run-everything).
 
 Developed and tested on the JIIT HPC (PBS Pro, GROMACS GPU modules). Other PBS
 clusters: see [Using another cluster](#using-another-cluster).
@@ -371,7 +383,7 @@ dockmd --workdir ~/my_study/run3
 
 1. **Requirements** — checks Vina, the conda environments, GROMACS and PBS; installs
    anything missing. Then it asks whether you want the full pipeline, MD-only, or
-   analysis-only (see [Three ways to start](#three-ways-to-start)).
+   analysis-only (see [Three ways to start](#three-ways-to-start-you-do-not-have-to-run-everything)).
 2. **Protein and ligand paths** — prepares the receptor and every ligand for docking.
 3. **Binding site** — blind docking, site coordinates, or residues. For residues enter
    chain and number together: `A:25, B:25, A:27-30` (ranges allowed; a bare number like
