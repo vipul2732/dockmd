@@ -369,28 +369,28 @@ dockmd --workdir ~/my_study/run3
 
 ## What it asks you, in order
 
-1. **Requirements** — checks Vina, the conda environments, GROMACS and PBS; installs
+1. **Requirements** - checks Vina, the conda environments, GROMACS and PBS; installs
    anything missing. Then it asks whether you want the full pipeline, MD-only, or
    analysis-only (see [Three ways to start](#three-ways-to-start)).
 2. **Protein and ligand paths** — prepares the receptor and every ligand for docking.
-3. **Binding site** — blind docking, site coordinates, or residues. For residues enter
+3. **Binding site** - blind docking, site coordinates, or residues. For residues enter
    chain and number together: `A:25, B:25, A:27-30` (ranges allowed; a bare number like
    `84` means that residue on every chain). The tool lists the residues it found and
    warns about any that do not exist.
-4. **Docking** — keeps the **top 3 poses** per ligand; prints a table of binding energy,
+4. **Docking** - keeps the **top 3 poses** per ligand; prints a table of binding energy,
    protein–ligand non-bonded energy and a count of each contact type (hydrogen bonds,
    hydrophobic, pi–pi, pi–cation, salt bridges); writes `docking/ranking.csv` (best pose
    per compound, best first); and saves the **top 5 compounds** as ready-to-view
    protein–ligand complex PDBs in `docking/top_complexes/`.
-5. **MD?** — production length and temperature. With more than one compound it shows
+5. **MD?** - production length and temperature. With more than one compound it shows
    the ranking and asks which to simulate: `all`, a number (top N), or names. It then
    finds a GROMACS GPU module, parameterizes the ligand, builds the system, equilibrates
    and runs MD on the GPU queue.
-6. **Analysis?** — RMSD, RMSF, radius of gyration, SASA, H-bonds, typed protein-ligand
+6. **Analysis?** - RMSD, RMSF, radius of gyration, SASA, H-bonds, typed protein-ligand
    contacts (H-bond / hydrophobic / pi-pi / pi-cation / salt bridge, with the residues
    and how often each is present over the run), PCA, non-bonded energy over the
    trajectory, MM/GBSA (+MM/PBSA). Every result is a CSV.
-7. **Figures?** — 300 dpi PNGs.
+7. **Figures?** - 300 dpi PNGs.
 
 ## What you get (inside `--workdir`)
 
